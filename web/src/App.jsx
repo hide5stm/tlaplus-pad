@@ -1,0 +1,1871 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { forceLinting } from '@codemirror/lint';
+import { zipSync, strToU8 } from 'fflate';
+import { createEditor, setDoc, goToOffset } from './editor.js';
+import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource } from './language/tla.js';
+import { cfgLanguage } from './language/cfg.js';
+import { localLint, lineColToOffset } from './analysis.js';
+import { translateWorkspace, lintWorkspace, verify } from './api.js';
+import { SAMPLES } from './samples.js';
+import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
+import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
+import { clearRuns, deleteRun, listRuns, saveRun } from './history.js';
+
+const LS_WS = 'tlaplus-studio.workspace.v2';
+const LS_PREFS = 'tlaplus-studio.prefs';
+const DEFAULT_CFG = 'SPECIFICATION Spec\n\nINVARIANT Invariant\n';
+
+let seq = 0;
+const newId = () => `f${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+function moduleNameOf(text = '') {
+  const m = /^\s*----\s*MODULE\s+([A-Za-z][A-Za-z0-9_]*)\s*----/m.exec(text);
+  return m ? m[1] : null;
+}
+
+function safeFileName(name, fallback = 'File') {
+  let n = String(name || '').replace(/[^A-Za-z0-9_.-]/g, '_');
+  if (!n) n = fallback;
+  if (!/^[A-Za-z_]/.test(n)) n = `F_${n}`;
+  if (!/\.(tla|cfg)$/i.test(n)) n += '.tla';
+  return n;
+}
+
+function makeFile(name, content) {
+  return { id: newId(), name, content };
+}
+
+function sampleWorkspace(key) {
+  const s = SAMPLES[key] || SAMPLES.counter;
+  const tla = makeFile(s.specName || 'Counter.tla', s.spec);
+  const cfg = makeFile(s.cfgName || 'Counter.cfg', s.cfg);
+  return { files: [tla, cfg], activeId: tla.id, mainId: tla.id, cfgId: cfg.id };
+}
+
+function sanitizeWorkspace(raw) {
+  if (!raw || !Array.isArray(raw.files) || raw.files.length === 0) return sampleWorkspace('counter');
+  const files = raw.files
+    .filter((f) => f && typeof f.name === 'string' && typeof f.content === 'string')
+    .map((f) => ({ id: f.id || newId(), name: safeFileName(f.name), content: f.content }));
+  if (files.length === 0) return sampleWorkspace('counter');
+
+  const seen = new Set();
+  for (const f of files) {
+    if (seen.has(f.id)) f.id = newId();
+    seen.add(f.id);
+  }
+  const firstTla = files.find((f) => f.name.endsWith('.tla'));
+  const firstCfg = files.find((f) => f.name.endsWith('.cfg'));
+  const mainTla = files.find((f) => f.id === raw.mainId && f.name.endsWith('.tla'));
+  const mainId = mainTla?.id || firstTla?.id || files[0].id;
+  const cfgFile = files.find((f) => f.id === raw.cfgId && f.name.endsWith('.cfg'));
+  const cfgId = cfgFile?.id || firstCfg?.id || null;
+  const active = files.find((f) => f.id === raw.activeId);
+  const activeId = active?.id || mainId;
+  return { files, activeId, mainId, cfgId };
+}
+
+function loadWorkspace() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_WS) || 'null');
+    if (raw) return sanitizeWorkspace(raw);
+  } catch {
+    // fall through
+  }
+  // Migrate a single-file workspace from the previous version.
+  try {
+    const legacySpec = localStorage.getItem('tlaplus-studio.spec');
+    if (legacySpec) {
+      const legacyCfg = localStorage.getItem('tlaplus-studio.cfg') || SAMPLES.counter.cfg;
+      const mod = moduleNameOf(legacySpec) || 'Spec';
+      const tla = makeFile(`${mod}.tla`, legacySpec);
+      const cfg = makeFile(`${mod}.cfg`, legacyCfg);
+      return { files: [tla, cfg], activeId: tla.id, mainId: tla.id, cfgId: cfg.id };
+    }
+  } catch {
+    // ignore
+  }
+  return sampleWorkspace('counter');
+}
+
+function loadPrefs() {
+  try {
+    return {
+      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
+      mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
+      coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
+      continueOnViolation: false, diffTrace: false,
+      ...JSON.parse(localStorage.getItem(LS_PREFS) || '{}'),
+    };
+  } catch {
+    return {
+      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
+      mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
+      coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
+      continueOnViolation: false, diffTrace: false,
+    };
+  }
+}
+
+function templateFor(name) {
+  if (name.endsWith('.tla')) {
+    const mod = name.slice(0, -4);
+    return `---- MODULE ${mod} ----\nEXTENDS Integers\n\n\n====\n`;
+  }
+  return 'SPECIFICATION Spec\n\n';
+}
+
+const initialWorkspace = loadWorkspace();
+const initialPrefs = loadPrefs();
+const hasStoredWorkspace = (() => {
+  try {
+    return Boolean(localStorage.getItem(LS_WS));
+  } catch {
+    return false;
+  }
+})();
+
+export default function App() {
+  const [files, setFiles] = useState(initialWorkspace.files);
+  const [activeId, setActiveId] = useState(initialWorkspace.activeId);
+  const [mainId, setMainId] = useState(initialWorkspace.mainId);
+  const [cfgId, setCfgId] = useState(initialWorkspace.cfgId);
+
+  const [sample, setSample] = useState(hasStoredWorkspace ? '' : initialPrefs.sample);
+  const [rightTab, setRightTab] = useState('result');
+  const [translations, setTranslations] = useState({});
+  const [translatedName, setTranslatedName] = useState('');
+  const [log, setLog] = useState([]);
+  const [result, setResult] = useState(null);
+  const [running, setRunning] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [status, setStatus] = useState({ kind: 'idle', message: '待機中' });
+  const [serverDiagItems, setServerDiagItems] = useState([]);
+  const [localVersion, setLocalVersion] = useState(0);
+  const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const [health, setHealth] = useState('checking');
+  const [workers, setWorkers] = useState(initialPrefs.workers);
+  const [timeoutSec, setTimeoutSec] = useState(initialPrefs.timeoutSec);
+  const [memoryMb, setMemoryMb] = useState(initialPrefs.memoryMb);
+  const [split, setSplit] = useState(54);
+  const [alert, setAlert] = useState(null);
+  const [symbolIndex, setSymbolIndex] = useState([]);
+  const [referenceResult, setReferenceResult] = useState(null);
+
+  const [traceIndex, setTraceIndex] = useState(null);
+  const [showOptions, setShowOptions] = useState(false);
+  const [mode, setMode] = useState(initialPrefs.mode);
+  const [depth, setDepth] = useState(initialPrefs.depth);
+  const [simulations, setSimulations] = useState(initialPrefs.simulations);
+  const [dfidDepth, setDfidDepth] = useState(initialPrefs.dfidDepth);
+  const [seed, setSeed] = useState(initialPrefs.seed);
+  const [coverageMin, setCoverageMin] = useState(initialPrefs.coverageMin);
+  const [maxSetSize, setMaxSetSize] = useState(initialPrefs.maxSetSize);
+  const [checkDeadlock, setCheckDeadlock] = useState(initialPrefs.checkDeadlock);
+  const [continueOnViolation, setContinueOnViolation] = useState(initialPrefs.continueOnViolation);
+  const [diffTrace, setDiffTrace] = useState(initialPrefs.diffTrace);
+  const [history, setHistory] = useState([]);
+  const [selectedRun, setSelectedRun] = useState(null);
+  const [runMeta, setRunMeta] = useState(null);
+
+  const filesRef = useRef(files);
+  const activeIdRef = useRef(activeId);
+  const mainIdRef = useRef(mainId);
+  const cfgIdRef = useRef(cfgId);
+  const stackRef = useRef(null);
+  const editorsRef = useRef(new Map());
+  const serverDiagsRef = useRef(new Map());
+  const localDiagsRef = useRef(new Map());
+  const localSigRef = useRef(new Map());
+  const symbolIndexRef = useRef([]);
+  const definitionRef = useRef(null);
+  const referencesRef = useRef(null);
+  const pendingJumpRef = useRef(null);
+  const importSelectRef = useRef(null);
+  const abortRef = useRef(null);
+  const logRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const translatedHostRef = useRef(null);
+  const transViewRef = useRef(null);
+  const workspaceRef = useRef(null);
+  const dragging = useRef(false);
+  const runLogRef = useRef([]);
+
+  const activeFile = files.find((f) => f.id === activeId) || files[0];
+  const mainFile = files.find((f) => f.id === mainId && f.name.endsWith('.tla'))
+    || files.find((f) => f.name.endsWith('.tla'));
+  const cfgFile = files.find((f) => f.id === cfgId && f.name.endsWith('.cfg'))
+    || files.find((f) => f.name.endsWith('.cfg'));
+  const translatedNames = Object.keys(translations);
+  const translated = translations[translatedName] || '';
+  const activeOutline = symbolIndex.find((x) => x.fileId === activeId)?.symbols || [];
+  const cfgFiles = files.filter((f) => f.name.endsWith('.cfg'));
+  const cfgModel = cfgFile ? parseConfig(cfgFile.content) : null;
+  const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
+  const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
+
+  useEffect(() => { filesRef.current = files; }, [files]);
+  useEffect(() => { activeIdRef.current = activeId; }, [activeId]);
+  useEffect(() => { mainIdRef.current = mainId; }, [mainId]);
+  useEffect(() => { cfgIdRef.current = cfgId; }, [cfgId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_WS, JSON.stringify({ files, activeId, mainId, cfgId }));
+    } catch {
+      // storage quota — ignore
+    }
+  }, [files, activeId, mainId, cfgId]);
+
+  useEffect(() => {
+    localStorage.setItem(LS_PREFS, JSON.stringify({
+      sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+      coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace,
+    }));
+  }, [sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace]);
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      setHistory(await listRuns());
+    } catch (err) {
+      console.warn('実行履歴を読み込めませんでした', err);
+    }
+  }, []);
+
+  useEffect(() => { refreshHistory(); }, [refreshHistory]);
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d) => setHealth(d.ok ? 'ok' : 'error'))
+      .catch(() => setHealth('error'));
+  }, []);
+
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [log]);
+
+  // ---- workspace symbol index (outline / go-to-definition / references) ----
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const index = await analyzeWorkspace(filesRef.current);
+        if (cancelled) return;
+        symbolIndexRef.current = index;
+        setSymbolIndex(index);
+      } catch (err) {
+        console.warn('シンボル解析に失敗しました', err);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [files]);
+
+  const updateFileContent = useCallback((id, content) => {
+    setFiles((prev) => {
+      const current = prev.find((f) => f.id === id);
+      if (!current || current.content === content) return prev;
+      return prev.map((f) => (f.id === id ? { ...f, content } : f));
+    });
+    if (serverDiagsRef.current.has(id)) {
+      serverDiagsRef.current.delete(id);
+      setServerDiagItems((prev) => prev.filter((d) => d.fileId !== id));
+    }
+    setStatus((prev) => (prev.kind === 'run' ? prev : { kind: 'idle', message: '編集中' }));
+    setSample((prev) => (prev === '' ? prev : ''));
+  }, []);
+
+  // ---- editors (one CodeMirror instance per file, stacked and toggled) ----
+  useEffect(() => {
+    const stack = stackRef.current;
+    if (!stack) return;
+    const map = editorsRef.current;
+
+    const getCompletionContext = () => {
+      const list = filesRef.current;
+      return {
+        modules: list.filter((f) => f.name.endsWith('.tla')).map((f) => moduleNameOf(f.content)).filter(Boolean),
+        symbols: symbolIndexRef.current.flatMap((x) => x.symbols),
+      };
+    };
+    const mainSpecText = () => {
+      const list = filesRef.current;
+      const main = list.find((f) => f.id === mainIdRef.current) || list.find((f) => f.name.endsWith('.tla'));
+      return main?.content || '';
+    };
+
+    for (const file of files) {
+      let entry = map.get(file.id);
+      if (!entry) {
+        const host = document.createElement('div');
+        host.className = 'editor-slot';
+        stack.appendChild(host);
+        const isCfg = file.name.endsWith('.cfg');
+        const view = createEditor({
+          parent: host,
+          doc: file.content,
+          language: isCfg ? cfgLanguage : tlaLanguage,
+          completion: isCfg
+            ? cfgCompletionSource(mainSpecText)
+            : makeTlaCompletionSource(getCompletionContext),
+          linterSource: isCfg ? null : async (v) => {
+            const text = v.state.doc.toString();
+            const local = await localLint(text);
+            const sig = local.map((d) => `${d.from}:${d.to}:${d.message}`).join('|');
+            if (localSigRef.current.get(file.id) !== sig) {
+              localSigRef.current.set(file.id, sig);
+              localDiagsRef.current.set(file.id, local);
+              setLocalVersion((x) => x + 1);
+            }
+            return [...local, ...(serverDiagsRef.current.get(file.id) || [])];
+          },
+          onDefinition: isCfg ? null : (v, pos) => definitionRef.current?.(v, file.id, pos),
+          onReferences: isCfg ? null : (v, pos) => referencesRef.current?.(v, file.id, pos),
+          onChange: (value) => updateFileContent(file.id, value),
+          onCursor: (c) => {
+            if (activeIdRef.current === file.id) setCursor(c);
+          },
+        });
+        entry = { view, host, isCfg };
+        map.set(file.id, entry);
+      } else {
+        setDoc(entry.view, file.content);
+      }
+      entry.host.style.display = file.id === activeId ? 'block' : 'none';
+    }
+
+    for (const [id, entry] of [...map]) {
+      if (files.some((f) => f.id === id)) continue;
+      entry.view.destroy();
+      entry.host.remove();
+      map.delete(id);
+      localDiagsRef.current.delete(id);
+      localSigRef.current.delete(id);
+    }
+
+    const activeEntry = map.get(activeId);
+    if (activeEntry) {
+      requestAnimationFrame(() => activeEntry.view.requestMeasure());
+    }
+  }, [files, activeId, updateFileContent]);
+
+  // ---- read-only editor for generated TLA+ ----
+  useEffect(() => {
+    if (!translatedHostRef.current || transViewRef.current) return;
+    transViewRef.current = createEditor({
+      parent: translatedHostRef.current,
+      doc: '',
+      language: tlaLanguage,
+      readOnly: true,
+    });
+    return () => {
+      transViewRef.current?.destroy();
+      transViewRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    setDoc(transViewRef.current, translated);
+  }, [translated]);
+
+  useEffect(() => {
+    if (rightTab === 'translated') {
+      requestAnimationFrame(() => transViewRef.current?.requestMeasure());
+    }
+  }, [rightTab]);
+
+  // ---- apply a queued cross-file jump after the target editor exists ----
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || pending.fileId !== activeId) return;
+    const entry = editorsRef.current.get(pending.fileId);
+    if (!entry) return;
+    pendingJumpRef.current = null;
+    requestAnimationFrame(() => goToOffset(entry.view, pending.offset));
+  }, [activeId, files]);
+
+  // ---- imported file selection (ids are known only after state update) ----
+  useEffect(() => {
+    const selection = importSelectRef.current;
+    if (!selection) return;
+    importSelectRef.current = null;
+    const byName = (n) => files.find((f) => f.name === n);
+    const active = byName(selection.activeName);
+    if (active) setActiveId(active.id);
+    if (selection.mainName) {
+      const main = byName(selection.mainName);
+      if (main) setMainId(main.id);
+    }
+    if (selection.cfgName) {
+      const cfg = byName(selection.cfgName);
+      if (cfg) setCfgId(cfg.id);
+    }
+  }, [files]);
+
+  const openFile = (id) => {
+    setActiveId(id);
+    pendingJumpRef.current = null;
+  };
+
+  const openFileAt = useCallback((fileId, offset) => {
+    const entry = editorsRef.current.get(fileId);
+    if (fileId === activeIdRef.current && entry) {
+      goToOffset(entry.view, offset);
+      return;
+    }
+    pendingJumpRef.current = { fileId, offset };
+    setActiveId(fileId);
+  }, []);
+
+  const goToDefinitionAt = useCallback((view, fileId, pos) => {
+    const text = view.state.doc.toString();
+    const w = wordAt(text, pos);
+    if (!w) return;
+    const defs = symbolIndexRef.current.flatMap((x) => x.symbols.filter((s) => s.name === w.word));
+    if (defs.length === 0) {
+      setStatus({ kind: 'idle', message: `定義が見つかりません: ${w.word}` });
+      return;
+    }
+    const sameFile = defs
+      .filter((d) => d.fileId === fileId && d.from <= pos)
+      .sort((a, b) => b.from - a.from)[0];
+    if (sameFile) {
+      openFileAt(sameFile.fileId, sameFile.from);
+      setStatus({ kind: 'ok', message: `${w.word} の定義へ移動` });
+      return;
+    }
+    if (defs.length === 1) {
+      openFileAt(defs[0].fileId, defs[0].from);
+      setStatus({ kind: 'ok', message: `${w.word} の定義へ移動` });
+      return;
+    }
+    setReferenceResult({ mode: 'def', name: w.word, items: defs });
+    setRightTab('references');
+    setStatus({ kind: 'idle', message: `${w.word} の定義候補が ${defs.length} 件あります` });
+  }, [openFileAt]);
+
+  const findReferencesAt = useCallback((view, fileId, pos) => {
+    const w = wordAt(view.state.doc.toString(), pos);
+    if (!w) return;
+    const refs = symbolIndexRef.current.flatMap((x) => x.refs.filter((r) => r.name === w.word));
+    const defs = symbolIndexRef.current.flatMap((x) => x.symbols.filter((s) => s.name === w.word));
+    setReferenceResult({ mode: 'refs', name: w.word, items: refs, definitions: defs, fromFileId: fileId });
+    setRightTab('references');
+    setStatus({ kind: 'idle', message: `${w.word} の参照 ${refs.length} 件` });
+  }, []);
+
+  useEffect(() => {
+    definitionRef.current = goToDefinitionAt;
+    referencesRef.current = findReferencesAt;
+  }, [goToDefinitionAt, findReferencesAt]);
+
+  // ---- TLA+ / TLC operations ----
+  const applyTranslations = useCallback((res) => {
+    const map = res.translations
+      || (res.translated ? { [res.main || mainFile?.name || 'Spec.tla']: res.translated } : {});
+    setTranslations(map);
+    const names = Object.keys(map);
+    setTranslatedName((prev) => {
+      if (res.main && map[res.main]) return res.main;
+      if (prev && map[prev]) return prev;
+      return names[0] || '';
+    });
+  }, [mainFile?.name]);
+
+  const applyServerDiagnostics = useCallback((list) => {
+    const { items, byFile } = toDiagItems(list || [], filesRef.current, mainIdRef.current);
+    serverDiagsRef.current = byFile;
+    setServerDiagItems(items);
+    requestAnimationFrame(() => {
+      for (const entry of editorsRef.current.values()) forceLinting(entry.view);
+    });
+  }, []);
+
+  const workspacePayload = () => filesRef.current.map((f) => ({ name: f.name, content: f.content }));
+
+  const onTranslate = useCallback(async () => {
+    if (busy || running) return;
+    setBusy('translate');
+    setAlert(null);
+    setStatus({ kind: 'run', message: 'PlusCal を変換中…' });
+    try {
+      const res = await translateWorkspace(workspacePayload(), mainFile?.name);
+      applyTranslations(res);
+      setRightTab('translated');
+      setStatus(res.ok
+        ? { kind: 'ok', message: '変換しました（生成 TLA+ タブ）' }
+        : { kind: 'error', message: '変換エラーがあります' });
+      if (!res.ok) {
+        applyServerDiagnostics(res.diagnostics);
+        setRightTab('diagnostics');
+      } else if (translatedNames.length > 1) {
+        setStatus({ kind: 'ok', message: `${Object.keys(res.translations || {}).length} ファイルを変換しました` });
+      }
+    } catch (err) {
+      setAlert(String(err?.message || err));
+      setStatus({ kind: 'error', message: '変換に失敗しました' });
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, running, mainFile?.name, applyTranslations, applyServerDiagnostics, translatedNames.length]);
+
+  const onLint = useCallback(async () => {
+    if (busy || running) return;
+    setBusy('lint');
+    setAlert(null);
+    setStatus({ kind: 'run', message: 'SANY で解析中…' });
+    try {
+      const res = await lintWorkspace(workspacePayload(), mainFile?.name);
+      applyTranslations(res);
+      applyServerDiagnostics(res.diagnostics);
+      const list = res.diagnostics || [];
+      const errors = list.filter((d) => d.severity !== 'warning').length;
+      const warnings = list.length - errors;
+      setRightTab('diagnostics');
+      setStatus(res.ok
+        ? { kind: 'ok', message: warnings ? `Lint 完了（警告 ${warnings} 件）` : 'Lint 完了：問題はありません' }
+        : { kind: 'error', message: `Lint エラー ${errors} 件` });
+      if (!res.ok && list.length === 0) setAlert(res.output || 'SANY がエラーを報告しました');
+    } catch (err) {
+      setAlert(String(err?.message || err));
+      setStatus({ kind: 'error', message: 'Lint に失敗しました' });
+    } finally {
+      setBusy(null);
+    }
+  }, [busy, running, mainFile?.name, applyTranslations, applyServerDiagnostics]);
+
+  const startRun = useCallback((snapshot, mainName, cfgText, cfgName, opts, meta = {}) => {
+    if (running) return;
+    abortRef.current?.();
+    setResult(null);
+    setLog([]);
+    setTraceIndex(null);
+    setRunMeta({ ...meta, fromHistory: false });
+    setServerDiagItems([]);
+    serverDiagsRef.current = new Map();
+    setRunning(true);
+    setBusy('verify');
+    setRightTab('result');
+    setStatus({ kind: 'run', message: 'TLC 実行中…' });
+    runLogRef.current = [];
+
+    const cancel = verify({
+      files: snapshot,
+      main: mainName,
+      cfg: cfgText,
+      options: opts,
+    }, (ev) => {
+      if (ev.type === 'status') {
+        setStatus({ kind: 'run', message: ev.message });
+      } else if (ev.type === 'log') {
+        runLogRef.current.push(ev);
+        if (runLogRef.current.length > 900) runLogRef.current.splice(0, runLogRef.current.length - 900);
+        setLog((prev) => {
+          const next = prev.length >= 3000 ? prev.slice(prev.length - 2999) : prev.slice();
+          next.push(ev);
+          return next;
+        });
+      } else if (ev.type === 'translations') {
+        setTranslations(ev.translations || {});
+        setTranslatedName((prev) => (ev.main && ev.translations?.[ev.main] ? ev.main : prev));
+      } else if (ev.type === 'result') {
+        setResult(ev);
+        setRunning(false);
+        setBusy(null);
+        if (ev.diagnostics?.length) applyServerDiagnostics(ev.diagnostics);
+        const count = ev.traceData?.states?.length || ev.trace?.length || 0;
+        setTraceIndex(count || null);
+        setStatus(ev.ok
+          ? { kind: 'ok', message: '検証成功：エラーなし' }
+          : { kind: 'error', message: ev.error || '検証失敗' });
+
+        const run = {
+          id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+          at: Date.now(),
+          label: meta.label || mainName,
+          mainName,
+          cfgName,
+          files: snapshot.map((f) => ({ name: f.name, content: f.content })),
+          cfg: cfgText,
+          options: opts,
+          result: ev,
+          log: runLogRef.current.slice(-500),
+        };
+        saveRun(run).then(() => { setSelectedRun(run); refreshHistory(); }).catch((err) => {
+          console.warn('実行履歴の保存に失敗しました', err);
+        });
+      } else if (ev.type === 'aborted') {
+        setRunning(false);
+        setBusy(null);
+        setStatus({ kind: 'idle', message: '実行を中断しました' });
+      }
+    });
+    abortRef.current = cancel;
+  }, [running, applyServerDiagnostics, refreshHistory]);
+
+  const runOptions = () => ({
+    workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace,
+  });
+
+  const onRun = useCallback(() => {
+    if (running) return;
+    if (!mainFile) {
+      setAlert('検証対象の .tla ファイルがありません');
+      return;
+    }
+    startRun(
+      workspacePayload(),
+      mainFile.name,
+      cfgFile?.content || DEFAULT_CFG,
+      cfgFile?.name || null,
+      runOptions(),
+      { label: mainFile.name },
+    );
+  }, [running, mainFile, cfgFile, startRun, workers, timeoutSec, memoryMb, mode, depth,
+    simulations, dfidDepth, seed, coverageMin, maxSetSize, checkDeadlock,
+    continueOnViolation, diffTrace]);
+
+  const stop = () => {
+    abortRef.current?.();
+    setRunning(false);
+    setBusy(null);
+    setStatus({ kind: 'idle', message: '実行を停止しました' });
+  };
+
+  const restoreWorkspaceFromRun = useCallback((run) => {
+    const restored = (run.files || []).map((f) => ({ id: newId(), name: f.name, content: f.content }));
+    const main = restored.find((f) => f.name === run.mainName) || restored.find((f) => f.name.endsWith('.tla'));
+    const cfg = restored.find((f) => f.name === run.cfgName) || restored.find((f) => f.name.endsWith('.cfg'));
+    setFiles(restored);
+    setActiveId(main?.id || restored[0]?.id);
+    setMainId(main?.id || restored[0]?.id);
+    setCfgId(cfg?.id || null);
+    const o = run.options || {};
+    if (o.workers != null) setWorkers(o.workers);
+    if (o.timeoutSec != null) setTimeoutSec(o.timeoutSec);
+    if (o.memoryMb != null) setMemoryMb(o.memoryMb);
+    if (o.mode) setMode(o.mode);
+    if (o.depth != null) setDepth(o.depth);
+    if (o.simulations != null) setSimulations(o.simulations);
+    if (o.dfidDepth != null) setDfidDepth(o.dfidDepth);
+    if (o.seed != null) setSeed(o.seed);
+    if (o.coverageMin != null) setCoverageMin(o.coverageMin);
+    if (o.maxSetSize != null) setMaxSetSize(o.maxSetSize);
+    if (o.checkDeadlock != null) setCheckDeadlock(o.checkDeadlock);
+    if (o.continueOnViolation != null) setContinueOnViolation(o.continueOnViolation);
+    if (o.diffTrace != null) setDiffTrace(o.diffTrace);
+    setSample('');
+    setStatus({ kind: 'idle', message: `履歴の構成を復元しました: ${run.label}` });
+  }, []);
+
+  const showRun = (run) => {
+    abortRef.current?.();
+    setRunning(false);
+    setBusy(null);
+    setSelectedRun(run);
+    setResult(run.result);
+    setLog(run.log || []);
+    setRunMeta({ fromHistory: true, label: run.label, at: run.at });
+    const count = run.result?.traceData?.states?.length || run.result?.trace?.length || 0;
+    setTraceIndex(count || null);
+    setRightTab('result');
+    setStatus({ kind: run.result?.ok ? 'ok' : 'error', message: `履歴を表示: ${run.label}` });
+  };
+
+  const rerunRun = (run) => {
+    restoreWorkspaceFromRun(run);
+    startRun(run.files, run.mainName, run.cfg, run.cfgName, run.options || {}, { label: run.label });
+  };
+
+  const removeRun = async (run) => {
+    try {
+      await deleteRun(run.id);
+      if (selectedRun?.id === run.id) setSelectedRun(null);
+      await refreshHistory();
+    } catch (err) {
+      setAlert(String(err?.message || err));
+    }
+  };
+
+  const clearHistory = async () => {
+    if (!window.confirm('実行履歴をすべて削除しますか？')) return;
+    try {
+      await clearRuns();
+      setSelectedRun(null);
+      await refreshHistory();
+    } catch (err) {
+      setAlert(String(err?.message || err));
+    }
+  };
+
+  const exportRun = (run) => {
+    downloadBlob(`run-${new Date(run.at).toISOString().replace(/[:.]/g, '-')}.json`,
+      new Blob([JSON.stringify(run, null, 2)], { type: 'application/json;charset=utf-8' }));
+  };
+
+  const jumpToAction = useCallback((action) => {
+    if (!action?.name) return;
+    const all = filesRef.current.filter((f) => f.name.endsWith('.tla'));
+    const prefer = action.module ? all.filter((f) => moduleNameOf(f.content) === action.module) : all;
+    const escaped = action.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tryPatterns = [
+      (list) => list.map((f) => ({ f, m: new RegExp(`^[ \\t]*${escaped}[ \\t]*:`, 'm').exec(f.content) })),
+      (list) => list.map((f) => ({ f, m: new RegExp(`^[ \\t]*${escaped}[ \\t]*\\([^)]*\\)[ \\t]*==`, 'm').exec(f.content) })),
+      (list) => list.map((f) => ({ f, m: new RegExp(`^[ \\t]*${escaped}[ \\t]*==`, 'm').exec(f.content) })),
+    ];
+    for (const build of tryPatterns) {
+      for (const list of [prefer, all]) {
+        const hit = build(list).find((x) => x.m);
+        if (hit) {
+          const offset = hit.m.index + hit.m[0].indexOf(action.name);
+          openFileAt(hit.f.id, offset);
+          setStatus({ kind: 'ok', message: `アクション ${action.name} の定義へ移動` });
+          return;
+        }
+      }
+    }
+    setStatus({ kind: 'idle', message: `アクション ${action.name} の定義が見つかりません` });
+  }, [openFileAt]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        onRun();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onRun]);
+
+  useEffect(() => {
+    const move = (e) => {
+      if (!dragging.current || !workspaceRef.current) return;
+      const rect = workspaceRef.current.getBoundingClientRect();
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplit(Math.min(72, Math.max(28, pct)));
+    };
+    const up = () => { dragging.current = false; };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+  }, []);
+
+  // ---- file operations ----
+  const applySample = (key) => {
+    const ws = sampleWorkspace(key);
+    abortRef.current?.();
+    setSample(key);
+    setFiles(ws.files);
+    setActiveId(ws.activeId);
+    setMainId(ws.mainId);
+    setCfgId(ws.cfgId);
+    setTranslations({});
+    setTranslatedName('');
+    setResult(null);
+    setLog([]);
+    setTraceIndex(null);
+    setRunMeta(null);
+    setServerDiagItems([]);
+    serverDiagsRef.current = new Map();
+    localDiagsRef.current = new Map();
+    localSigRef.current = new Map();
+    setLocalVersion((v) => v + 1);
+    setReferenceResult(null);
+    setSelectedRun(null);
+    setSymbolIndex([]);
+    symbolIndexRef.current = [];
+    setRunning(false);
+    setBusy(null);
+    setAlert(null);
+    setStatus({ kind: 'idle', message: `サンプル「${SAMPLES[key].name}」を読み込みました` });
+  };
+
+  const setMainFile = (id) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    if (!f || !f.name.endsWith('.tla')) return;
+    setMainId(id);
+    setStatus({ kind: 'idle', message: `検証対象: ${f.name}` });
+  };
+
+  const setCfgFile = (id) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    if (!f || !f.name.endsWith('.cfg')) return;
+    setCfgId(id);
+    setStatus({ kind: 'idle', message: `使用する設定: ${f.name}` });
+  };
+
+  const newFile = () => {
+    const input = window.prompt('新しいファイル名（.tla / .cfg）', 'NewModule.tla');
+    if (!input) return;
+    const name = safeFileName(input.trim());
+    if (filesRef.current.some((f) => f.name === name)) {
+      setAlert(`同名のファイルがあります: ${name}`);
+      return;
+    }
+    const file = makeFile(name, templateFor(name));
+    setFiles((prev) => [...prev, file]);
+    setActiveId(file.id);
+    if (name.endsWith('.tla') && !filesRef.current.some((f) => f.name.endsWith('.tla'))) setMainId(file.id);
+    if (name.endsWith('.cfg') && !filesRef.current.some((f) => f.name.endsWith('.cfg'))) setCfgId(file.id);
+    setSample('');
+    setStatus({ kind: 'idle', message: `${name} を作成しました` });
+  };
+
+  const renameFile = (id) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    if (!f) return;
+    const input = window.prompt('新しいファイル名', f.name);
+    if (!input) return;
+    const name = safeFileName(input.trim());
+    if (name === f.name) return;
+    const oldExt = f.name.slice(f.name.lastIndexOf('.'));
+    const newExt = name.slice(name.lastIndexOf('.'));
+    if (oldExt !== newExt) {
+      setAlert('拡張子は変更できません');
+      return;
+    }
+    if (filesRef.current.some((x) => x.id !== id && x.name === name)) {
+      setAlert(`同名のファイルがあります: ${name}`);
+      return;
+    }
+    let content = f.content;
+    if (f.name.endsWith('.tla')) {
+      const newMod = name.slice(0, -4);
+      if (/^[A-Za-z][A-Za-z0-9_]*$/.test(newMod)) {
+        content = content.replace(/(----\s*MODULE\s+)([A-Za-z][A-Za-z0-9_]*)(\s*----)/, `$1${newMod}$3`);
+      }
+    }
+    setFiles((prev) => prev.map((x) => (x.id === id ? { ...x, name, content } : x)));
+    setSample('');
+    setStatus({ kind: 'idle', message: `${f.name} → ${name}` });
+  };
+
+  const deleteFile = (id) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    if (!f) return;
+    if (filesRef.current.length === 1) {
+      setAlert('最後のファイルは削除できません');
+      return;
+    }
+    if (!window.confirm(`"${f.name}" を削除しますか？`)) return;
+    const rest = filesRef.current.filter((x) => x.id !== id);
+    setFiles(rest);
+    if (activeId === id) setActiveId(rest[0].id);
+    if (mainId === id) setMainId((rest.find((x) => x.name.endsWith('.tla')) || rest[0]).id);
+    if (cfgId === id) setCfgId(rest.find((x) => x.name.endsWith('.cfg'))?.id || null);
+    setSample('');
+    setStatus({ kind: 'idle', message: `${f.name} を削除しました` });
+  };
+
+  const importFiles = async (picked) => {
+    const list = [...(picked || [])];
+    if (list.length === 0) return;
+    const incoming = [];
+    for (const file of list) {
+      const content = await file.text();
+      let name;
+      if (file.name.toLowerCase().endsWith('.cfg')) {
+        name = safeFileName(file.name);
+      } else {
+        const mod = moduleNameOf(content) || file.name.replace(/\.tla$/i, '');
+        name = safeFileName(`${mod}.tla`);
+      }
+      incoming.push({ name, content });
+    }
+    const hadTla = filesRef.current.some((f) => f.name.endsWith('.tla'));
+    const hadCfg = filesRef.current.some((f) => f.name.endsWith('.cfg'));
+    const firstTla = incoming.find((f) => f.name.endsWith('.tla'));
+    const firstCfg = incoming.find((f) => f.name.endsWith('.cfg'));
+
+    setFiles((prev) => {
+      const next = [...prev];
+      for (const inc of incoming) {
+        const idx = next.findIndex((f) => f.name === inc.name);
+        if (idx >= 0) next[idx] = { ...next[idx], content: inc.content };
+        else next.push(makeFile(inc.name, inc.content));
+      }
+      return next;
+    });
+
+    importSelectRef.current = {
+      activeName: (firstTla || firstCfg || incoming[0]).name,
+      mainName: hadTla ? undefined : firstTla?.name,
+      cfgName: hadCfg ? undefined : firstCfg?.name,
+    };
+    setSample('');
+    setStatus({ kind: 'idle', message: `${incoming.length} ファイルをインポートしました` });
+  };
+
+  const downloadBlob = (name, blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const exportFile = (id) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    if (!f) return;
+    downloadBlob(f.name, new Blob([f.content], { type: 'text/plain;charset=utf-8' }));
+    setStatus({ kind: 'idle', message: `${f.name} をエクスポートしました` });
+  };
+
+  const exportZip = () => {
+    const entries = {};
+    for (const f of filesRef.current) entries[f.name] = strToU8(f.content);
+    const zipped = zipSync(entries, { level: 6 });
+    downloadBlob('tlaplus-workspace.zip', new Blob([zipped], { type: 'application/zip' }));
+    setStatus({ kind: 'idle', message: 'ZIP をエクスポートしました' });
+  };
+
+  // ---- diagnostics for the right pane ----
+  const localDisplay = [];
+  for (const [id, list] of localDiagsRef.current) {
+    const file = files.find((f) => f.id === id);
+    if (!file) continue;
+    for (const d of list) {
+      const start = offsetToLineCol(file.content, d.from);
+      const end = offsetToLineCol(file.content, d.to);
+      localDisplay.push({
+        fileId: id,
+        fileName: file.name,
+        from: d.from,
+        to: d.to,
+        severity: d.severity,
+        message: d.message,
+        source: d.source,
+        line: start.line,
+        col: start.col,
+        endLine: end.line,
+        endCol: end.col,
+      });
+    }
+  }
+  void localVersion;
+  const viewDiagnostics = mergeDiagItems(serverDiagItems, localDisplay);
+  const errorCount = viewDiagnostics.filter((d) => d.severity !== 'warning').length;
+  const activeIsCfg = activeFile?.name?.endsWith('.cfg');
+  const pluscalInWorkspace = files.some((f) => f.name.endsWith('.tla') && /--\s*algorithm\s|--\s*fair\s+algorithm\s/.test(f.content));
+
+  const jumpTo = (d) => {
+    const fileName = d.fileName || d.file;
+    const fileId = d.fileId || filesRef.current.find((f) => f.name === fileName)?.id;
+    if (!fileId) return;
+    const file = filesRef.current.find((f) => f.id === fileId);
+    const offset = d.from != null ? d.from : lineColToOffset(file?.content || '', d.line || 1, d.col || 1);
+    openFileAt(fileId, offset);
+  };
+
+  const copyTranslated = async () => {
+    try {
+      await navigator.clipboard.writeText(translated);
+      setStatus({ kind: 'ok', message: '生成 TLA+ をコピーしました' });
+    } catch {
+      setAlert('クリップボードへのコピーに失敗しました');
+    }
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="logo">TLA<span>+</span></div>
+          <div className="brand-text">
+            <h1>TLA+ Studio</h1>
+            <p>PlusCal C-syntax / TLA+ — 補完・Lint・モデル検査</p>
+          </div>
+        </div>
+
+        <div className="top-actions">
+          <label className="select-label">
+            <span>サンプル</span>
+            <select value={sample} onChange={(e) => applySample(e.target.value)}>
+              <option value="">カスタム</option>
+              {Object.entries(SAMPLES).map(([key, s]) => (
+                <option key={key} value={key}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+          <div className={`health ${health}`} title="/api/health">
+            <i /> {health === 'ok' ? 'Docker ready' : health === 'checking' ? '接続確認中…' : 'API / Docker 未接続'}
+          </div>
+        </div>
+      </header>
+
+      <div className="toolbar">
+        <button onClick={onTranslate} disabled={!!busy || running} title="PlusCal を TLA+ に変換">
+          <span className="ico">⇄</span> 変換
+        </button>
+        <button onClick={onLint} disabled={!!busy || running} title="SANY による構文・意味解析">
+          <span className="ico">✓</span> Lint
+        </button>
+        <button className="primary" onClick={onRun} disabled={!!busy || running} title="Ctrl/Cmd + Enter">
+          <span className="ico">▶</span> {running ? '実行中…' : '検証実行'}
+        </button>
+        {running && <button className="danger" onClick={stop}>■ 停止</button>}
+        <div className="spacer" />
+        <label className="mini">
+          workers
+          <select value={workers} onChange={(e) => setWorkers(Number(e.target.value))}>
+            {[1, 2, 4, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <label className="mini">
+          timeout
+          <select value={timeoutSec} onChange={(e) => setTimeoutSec(Number(e.target.value))}>
+            {[15, 30, 60, 120, 300].map((n) => <option key={n} value={n}>{n}s</option>)}
+          </select>
+        </label>
+        <label className="mini">
+          heap
+          <select value={memoryMb} onChange={(e) => setMemoryMb(Number(e.target.value))}>
+            {[512, 1024, 2048, 4096].map((n) => <option key={n} value={n}>{n}MB</option>)}
+          </select>
+        </label>
+        <button
+          className={`tool ${showOptions ? 'on' : ''}`}
+          onClick={() => setShowOptions((v) => !v)}
+          title="TLC の詳細オプション"
+        >
+          ⚙ オプション
+        </button>
+        <div className={`run-status ${status.kind}`} title={status.message}>
+          <i /> <span>{status.message}</span>
+        </div>
+      </div>
+
+      {showOptions && (
+        <OptionsBar
+          mode={mode} setMode={setMode}
+          depth={depth} setDepth={setDepth}
+          simulations={simulations} setSimulations={setSimulations}
+          dfidDepth={dfidDepth} setDfidDepth={setDfidDepth}
+          seed={seed} setSeed={setSeed}
+          coverageMin={coverageMin} setCoverageMin={setCoverageMin}
+          maxSetSize={maxSetSize} setMaxSetSize={setMaxSetSize}
+          checkDeadlock={checkDeadlock} setCheckDeadlock={setCheckDeadlock}
+          continueOnViolation={continueOnViolation} setContinueOnViolation={setContinueOnViolation}
+          diffTrace={diffTrace} setDiffTrace={setDiffTrace}
+          onClose={() => setShowOptions(false)}
+        />
+      )}
+
+      {alert && (
+        <div className="alert">
+          <span>{alert}</span>
+          <button onClick={() => setAlert(null)}>×</button>
+        </div>
+      )}
+
+      <main className="workspace" ref={workspaceRef}>
+        <section className="pane left" style={{ flexBasis: `${split}%` }}>
+          <div className="tabs filebar">
+            <span className="pane-label">ワークスペース</span>
+            <div className="tabs-spacer" />
+            <button className="tool" onClick={() => fileInputRef.current?.click()} title=".tla / .cfg をインポート">
+              インポート
+            </button>
+            <button className="tool" onClick={exportZip} title="全ファイルを ZIP でダウンロード">
+              ZIP
+            </button>
+            <button className="tool" onClick={newFile} title="新規ファイル">＋</button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".tla,.cfg"
+              hidden
+              onChange={(e) => { importFiles(e.target.files); e.target.value = ''; }}
+            />
+          </div>
+
+          <div className="left-body">
+            <aside className="file-list">
+              {files.map((f) => (
+                <div
+                  key={f.id}
+                  className={`file-item ${f.id === activeId ? 'active' : ''}`}
+                  onClick={() => openFile(f.id)}
+                  title={f.name}
+                >
+                  <span className={`file-icon ${f.name.endsWith('.cfg') ? 'cfg' : 'tla'}`}>
+                    {f.name.endsWith('.cfg') ? 'C' : 'T'}
+                  </span>
+                  <span className="file-name">{f.name}</span>
+                  <span className="file-badges">
+                    {f.id === mainId && <span className="badge main" title="検証対象">▶</span>}
+                    {f.id === cfgId && <span className="badge cfg" title="使用する設定">✓</span>}
+                  </span>
+                  <span className="file-actions">
+                    {f.name.endsWith('.tla') && f.id !== mainId && (
+                      <button title="検証対象にする" onClick={(e) => { e.stopPropagation(); setMainFile(f.id); }}>▶</button>
+                    )}
+                    {f.name.endsWith('.cfg') && f.id !== cfgId && (
+                      <button title="使用する設定にする" onClick={(e) => { e.stopPropagation(); setCfgFile(f.id); }}>✓</button>
+                    )}
+                    <button title="エクスポート" onClick={(e) => { e.stopPropagation(); exportFile(f.id); }}>↓</button>
+                    <button title="名前変更" onClick={(e) => { e.stopPropagation(); renameFile(f.id); }}>✎</button>
+                    <button title="削除" onClick={(e) => { e.stopPropagation(); deleteFile(f.id); }}>×</button>
+                  </span>
+                </div>
+              ))}
+            </aside>
+
+            <div className="editor-area">
+              <div className="editor-stack" ref={stackRef} />
+              <div className="statusbar">
+                <span className="file-label">{activeFile?.name || '—'}</span>
+                <span className="dot">·</span>
+                <span>Ln {cursor.line}, Col {cursor.col}</span>
+                <div className="spacer" />
+                <span>{activeIsCfg ? 'TLC 設定' : pluscalInWorkspace ? 'PlusCal → TLA+ 自動変換' : 'TLA+ モジュール'}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div
+          className="divider"
+          onPointerDown={(e) => { dragging.current = true; e.currentTarget.setPointerCapture?.(e.pointerId); }}
+          title="ドラッグで幅を変更"
+        >
+          <span />
+        </div>
+
+        <section className="pane right">
+          <div className="tabs">
+            <button className={rightTab === 'result' ? 'tab active' : 'tab'} onClick={() => setRightTab('result')}>
+              結果
+            </button>
+            <button className={rightTab === 'trace' ? 'tab active' : 'tab'} onClick={() => setRightTab('trace')}>
+              トレース {traceCount > 0 && <span className="count">{traceCount}</span>}
+            </button>
+            <button className={rightTab === 'model' ? 'tab active' : 'tab'} onClick={() => setRightTab('model')}>
+              モデル
+            </button>
+            <button className={rightTab === 'history' ? 'tab active' : 'tab'} onClick={() => setRightTab('history')}>
+              履歴 {history.length > 0 && <span className="count">{history.length}</span>}
+            </button>
+            <button className={rightTab === 'translated' ? 'tab active' : 'tab'} onClick={() => setRightTab('translated')}>
+              生成 TLA+
+            </button>
+            <button className={rightTab === 'diagnostics' ? 'tab active' : 'tab'} onClick={() => setRightTab('diagnostics')}>
+              診断 {viewDiagnostics.length > 0 && <span className={errorCount ? 'count err' : 'count'}>{viewDiagnostics.length}</span>}
+            </button>
+            <button className={rightTab === 'outline' ? 'tab active' : 'tab'} onClick={() => setRightTab('outline')}>
+              アウトライン
+            </button>
+            <button className={rightTab === 'references' ? 'tab active' : 'tab'} onClick={() => setRightTab('references')}>
+              参照
+            </button>
+            <div className="tabs-spacer" />
+            {rightTab === 'translated' && (
+              <button className="ghost" onClick={copyTranslated} disabled={!translated}>コピー</button>
+            )}
+          </div>
+
+          {rightTab === 'result' && (
+            <div className="result-pane">
+              {runMeta?.fromHistory && (
+                <div className="history-banner">
+                  <span>履歴の実行結果</span>
+                  <b>{runMeta.label}</b>
+                  <span>{new Date(runMeta.at).toLocaleString()}</span>
+                </div>
+              )}
+              <ResultCard result={result} running={running} status={status} onJump={jumpTo} />
+              <div className="log-head">
+                <span>TLC / pcal 出力</span>
+                <span className="log-count">{log.length} 行</span>
+              </div>
+              <div className="log" ref={logRef}>
+                {log.length === 0 && <div className="log-empty">「検証実行」を押すと TLC のログがここに流れます。</div>}
+                {log.map((l, i) => (
+                  <div key={i} className={`log-line ${/error|violat|deadlock/i.test(l.line) ? 'err' : ''}`}>
+                    <span className="log-stream">{l.stream === 'stderr' ? '!' : '›'}</span>{l.line}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {rightTab === 'trace' && (
+            <TracePanel
+              result={result}
+              traceIndex={traceIndex}
+              setTraceIndex={setTraceIndex}
+              onJumpAction={jumpToAction}
+              runMeta={runMeta}
+            />
+          )}
+
+          {rightTab === 'model' && (
+            <ModelPanel
+              key={cfgFile?.id || 'none'}
+              cfgFiles={cfgFiles}
+              cfgFile={cfgFile}
+              model={cfgModel}
+              warnings={cfgWarnings}
+              onSelectCfg={setCfgFile}
+              onSave={(model) => { if (cfgFile) updateFileContent(cfgFile.id, serializeConfig(model)); }}
+              onCreate={() => {
+                const f = makeFile('model.cfg', DEFAULT_CFG);
+                setFiles((prev) => [...prev, f]);
+                setCfgId(f.id);
+                setActiveId(f.id);
+                setRightTab('model');
+              }}
+              onOpenText={() => { if (cfgFile) { openFile(cfgFile.id); } }}
+            />
+          )}
+
+          {rightTab === 'history' && (
+            <HistoryPanel
+              runs={history}
+              selected={selectedRun}
+              onShow={showRun}
+              onRerun={rerunRun}
+              onRestore={restoreWorkspaceFromRun}
+              onDelete={removeRun}
+              onClear={clearHistory}
+              onExport={exportRun}
+            />
+          )}
+
+          <div
+            className={`editor-host translated ${translated ? '' : 'is-empty'}`}
+            style={{ display: rightTab === 'translated' ? 'flex' : 'none' }}
+          >
+            <div className="translated-bar">
+              {translatedNames.length > 1 && (
+                <>
+                  <label>表示:</label>
+                  <select value={translatedName} onChange={(e) => setTranslatedName(e.target.value)}>
+                    {translatedNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </>
+              )}
+              <span className="translated-name">{translatedName}</span>
+            </div>
+            <div className="translated-editor" ref={translatedHostRef} />
+            {!translated && <div className="placeholder">「変換」または「検証実行」で生成された TLA+ がここに表示されます。</div>}
+          </div>
+
+          {rightTab === 'diagnostics' && (
+            <div className="diagnostics">
+              {viewDiagnostics.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-icon">✓</div>
+                  <p>診断はありません</p>
+                  <small>「Lint」で SANY による意味解析を実行できます。編集中は構文エラーを自動表示します。</small>
+                </div>
+              ) : (
+                viewDiagnostics.map((d, i) => (
+                  <button key={i} className={`diag ${d.severity === 'warning' ? 'warn' : 'err'}`} onClick={() => jumpTo(d)}>
+                    <span className="diag-icon">{d.severity === 'warning' ? '⚠' : '✕'}</span>
+                    <span className="diag-body">
+                      <span className="diag-msg">{d.message}</span>
+                      <span className="diag-meta">
+                        {d.fileName || d.source} · {d.line}:{d.col}{d.endLine ? `–${d.endLine}:${d.endCol ?? d.col}` : ''}
+                      </span>
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {rightTab === 'outline' && (
+            <div className="outline">
+              <div className="outline-head">
+                <span>{activeFile?.name || '—'} のシンボル</span>
+                <span className="outline-count">{activeOutline.length}</span>
+              </div>
+              {activeOutline.length === 0 ? (
+                <div className="empty-state compact">
+                  <p>シンボルがありません</p>
+                  <small>TLA+ / PlusCal の定義がここに一覧表示されます。</small>
+                </div>
+              ) : (
+                activeOutline.map((s, i) => (
+                  <button key={i} className="outline-item" onClick={() => openFileAt(s.fileId, s.from)}>
+                    <span className={`kind kind-${s.kind}`}>{KIND_LABELS[s.kind] || s.kind}</span>
+                    <span className="outline-name">{s.name}</span>
+                    <span className="outline-line">L{s.line}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {rightTab === 'references' && (
+            <ReferencePanel
+              data={referenceResult}
+              onJump={(fileId, offset) => openFileAt(fileId, offset)}
+            />
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function ReferencePanel({ data, onJump }) {
+  if (!data) {
+    return (
+      <div className="empty-state">
+        <div className="empty-icon info">⌖</div>
+        <p>定義・参照の検索</p>
+        <small>
+          エディタで識別子にカーソルを置いて <b>F12</b>（定義へ）または <b>Shift+F12</b>（参照検索）を押してください。
+          Ctrl+クリックでも定義へ移動できます。
+        </small>
+      </div>
+    );
+  }
+  const items = data.items || [];
+  const title = data.mode === 'def' ? '定義候補' : '参照';
+  return (
+    <div className="references">
+      <div className="ref-head">
+        <span className="ref-name">{data.name}</span>
+        <span className="ref-mode">{title} · {items.length} 件</span>
+      </div>
+      {items.length === 0 ? (
+        <div className="empty-state compact">
+          <p>該当する{title}はありません</p>
+        </div>
+      ) : (
+        items.map((it, i) => (
+          <button key={i} className="ref-item" onClick={() => onJump(it.fileId, it.from)}>
+            <span className="ref-loc">{it.fileName}:{it.line}:{it.col}</span>
+            <span className="ref-context">
+              {data.mode === 'def'
+                ? `${KIND_LABELS[it.kind] || it.kind} の定義`
+                : it.context || it.name}
+            </span>
+          </button>
+        ))
+      )}
+    </div>
+  );
+}
+
+function OptionsBar({
+  mode, setMode, depth, setDepth, simulations, setSimulations, dfidDepth, setDfidDepth,
+  seed, setSeed, coverageMin, setCoverageMin, maxSetSize, setMaxSetSize,
+  checkDeadlock, setCheckDeadlock, continueOnViolation, setContinueOnViolation,
+  diffTrace, setDiffTrace, onClose,
+}) {
+  return (
+    <div className="options-bar">
+      <label>探索モード
+        <select value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="bfs">BFS（全状態探索）</option>
+          <option value="simulate">Simulation（ランダム）</option>
+          <option value="dfs">DFS（指定深さまで）</option>
+        </select>
+      </label>
+
+      {mode === 'simulate' && (
+        <>
+          <label>深さ
+            <input type="number" min="1" max="100000" value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
+          </label>
+          <label>試行回数
+            <input type="number" min="1" max="100000" value={simulations} onChange={(e) => setSimulations(Number(e.target.value))} />
+          </label>
+          <label>seed
+            <input className="narrow" type="number" value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="random" />
+          </label>
+        </>
+      )}
+
+      {mode === 'dfs' && (
+        <label>探索深さ
+          <input type="number" min="1" max="1000" value={dfidDepth} onChange={(e) => setDfidDepth(Number(e.target.value))} />
+        </label>
+      )}
+
+      <label>カバレッジ (分)
+        <input type="number" min="0" max="60" value={coverageMin} onChange={(e) => setCoverageMin(Number(e.target.value))} />
+      </label>
+      <label>maxSetSize
+        <input className="narrow" type="number" min="0" value={maxSetSize} onChange={(e) => setMaxSetSize(Number(e.target.value))} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={checkDeadlock} onChange={(e) => setCheckDeadlock(e.target.checked)} />
+        デッドロック検査
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={continueOnViolation} onChange={(e) => setContinueOnViolation(e.target.checked)} />
+        違反後も継続
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={diffTrace} onChange={(e) => setDiffTrace(e.target.checked)} />
+        差分トレース
+      </label>
+      <div className="spacer" />
+      <button className="tool" onClick={onClose}>閉じる</button>
+    </div>
+  );
+}
+
+function buildTrace(result) {
+  if (!result) return null;
+  if (result.traceData?.states?.length) {
+    return {
+      states: result.traceData.states.map((s) => ({ index: s.index, variables: s.variables || [] })),
+      transitions: result.traceData.transitions || [],
+      raw: false,
+    };
+  }
+  if (result.trace?.length) {
+    return {
+      states: result.trace.map((s) => ({
+        index: s.index,
+        variables: s.variables || [],
+        lines: s.lines || [],
+        action: s.action || null,
+      })),
+      transitions: [],
+      raw: true,
+    };
+  }
+  return null;
+}
+
+function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }) {
+  const trace = buildTrace(result);
+  if (!trace) {
+    return (
+      <div className="empty-state">
+        <div className="empty-icon info">⇄</div>
+        <p>反例トレースはありません</p>
+        <small>
+          不変条件違反やデッドロックが見つかると、ここで状態を前後に移動しながら変数の差分を確認できます。
+          実行すると自動的に記録されます。
+        </small>
+      </div>
+    );
+  }
+
+  const total = trace.states.length;
+  const currentIndex = Math.min(Math.max(traceIndex ?? total, 1), total);
+  const current = trace.states[currentIndex - 1];
+  const previous = currentIndex > 1 ? trace.states[currentIndex - 2] : null;
+  const transition = trace.transitions.find((t) => t.to === current.index)
+    || (trace.raw ? current.action : null);
+  const currentVars = new Map((current.variables || []).map((v) => [v.name, v.value]));
+  const previousVars = new Map((previous?.variables || []).map((v) => [v.name, v.value]));
+  const names = [...new Set([...previousVars.keys(), ...currentVars.keys()])];
+
+  const go = (i) => setTraceIndex(Math.min(total, Math.max(1, i)));
+  const actionLabel = transition?.name
+    ? `${transition.name}${transition.parameters?.length ? `(${transition.parameters.join(', ')})` : ''}`
+    : transition?.raw || transition?.name;
+
+  return (
+    <div
+      className="trace-panel"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(currentIndex - 1); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(currentIndex + 1); }
+      }}
+    >
+      <div className="trace-nav">
+        <button onClick={() => go(1)} disabled={currentIndex <= 1} title="最初">«</button>
+        <button onClick={() => go(currentIndex - 1)} disabled={currentIndex <= 1} title="前へ">‹</button>
+        <span className="trace-pos">State {current.index} / {total}</span>
+        <button onClick={() => go(currentIndex + 1)} disabled={currentIndex >= total} title="次へ">›</button>
+        <button onClick={() => go(total)} disabled={currentIndex >= total} title="最後">»</button>
+        <input
+          className="trace-range"
+          type="range"
+          min="1"
+          max={total}
+          value={currentIndex}
+          onChange={(e) => go(Number(e.target.value))}
+        />
+      </div>
+
+      {runMeta?.fromHistory && (
+        <div className="trace-history-note">履歴の実行結果を表示中: {runMeta.label}</div>
+      )}
+
+      {actionLabel && (
+        <div className="trace-action">
+          <span className="trace-action-label">アクション</span>
+          <button className="action-link" onClick={() => onJumpAction(transition)}>
+            {actionLabel}
+          </button>
+          {transition?.module && <span className="trace-module">{transition.module}</span>}
+        </div>
+      )}
+
+      <div className="trace-vars">
+        <div className="trace-vars-head"><span>変数</span><span>値</span></div>
+        {names.length === 0 && <div className="trace-empty">変数情報を解析できませんでした</div>}
+        {names.map((name) => {
+          const value = currentVars.get(name) ?? '—';
+          const changed = previousVars.size > 0 && previousVars.get(name) !== value;
+          return (
+            <div key={name} className={`trace-var ${changed ? 'changed' : ''}`}>
+              <span className="var-name">{name}</span>
+              <pre className="var-value">{value}</pre>
+              {changed && <span className="var-diff">変更</span>}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="trace-steps">
+        <span className="trace-steps-label">状態:</span>
+        {trace.states.map((s, i) => (
+          <button
+            key={s.index}
+            className={`step-pill ${i + 1 === currentIndex ? 'active' : ''}`}
+            onClick={() => go(i + 1)}
+          >
+            {s.index}
+          </button>
+        ))}
+      </div>
+
+      {trace.raw && current.lines?.length > 0 && (
+        <details className="trace-raw">
+          <summary>生の状態</summary>
+          <pre>{current.lines.join('\n')}</pre>
+        </details>
+      )}
+      <div className="trace-hint">← / → キーでも移動できます。アクション名をクリックすると定義へ移動します。</div>
+    </div>
+  );
+}
+
+function ModelPanel({ cfgFiles, cfgFile, model, warnings, onSelectCfg, onSave, onCreate, onOpenText }) {
+  const [draft, setDraft] = useState(() => model);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (!dirty) setDraft(parseConfig(cfgFile?.content || ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfgFile?.content, cfgFile?.id]);
+
+  if (!cfgFile || !draft) {
+    return (
+      <div className="empty-state">
+        <div className="empty-icon info">⚙</div>
+        <p>設定ファイル（.cfg）がありません</p>
+        <small>モデルを定義すると TLC で検証できます。</small>
+        <button className="primary" style={{ marginTop: 12 }} onClick={onCreate}>model.cfg を作成</button>
+      </div>
+    );
+  }
+
+  const update = (patch) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setDirty(true);
+  };
+  const specMode = draft.specification?.trim() ? 'spec' : 'initnext';
+  const shownWarnings = validateConfig(draft);
+
+  return (
+    <div className="model-panel">
+      <div className="model-head">
+        <label>設定ファイル
+          <select value={cfgFile.id} onChange={(e) => onSelectCfg(e.target.value)}>
+            {cfgFiles.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </label>
+        <div className="spacer" />
+        <button className="tool" onClick={onOpenText}>テキストで開く</button>
+        <button className="tool" onClick={() => { setDraft(parseConfig(cfgFile.content)); setDirty(false); }} disabled={!dirty}>元に戻す</button>
+        <button className="primary" onClick={() => { onSave(draft); setDirty(false); }} disabled={!dirty}>適用</button>
+      </div>
+
+      {shownWarnings.length > 0 && (
+        <div className="model-warnings">
+          {shownWarnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
+        </div>
+      )}
+
+      <div className="model-section">
+        <h3>仕様の指定</h3>
+        <div className="radio-row">
+          <label><input type="radio" checked={specMode === 'spec'} onChange={() => update({ specification: draft.specification || 'Spec', init: '', next: '' })} /> SPECIFICATION</label>
+          <label><input type="radio" checked={specMode === 'initnext'} onChange={() => update({ specification: '', init: draft.init || 'Init', next: draft.next || 'Next' })} /> INIT / NEXT</label>
+        </div>
+        {specMode === 'spec' ? (
+          <label className="field">SPECIFICATION
+            <input value={draft.specification} onChange={(e) => update({ specification: e.target.value })} placeholder="Spec" />
+          </label>
+        ) : (
+          <div className="field-row">
+            <label className="field">INIT
+              <input value={draft.init} onChange={(e) => update({ init: e.target.value })} placeholder="Init" />
+            </label>
+            <label className="field">NEXT
+              <input value={draft.next} onChange={(e) => update({ next: e.target.value })} placeholder="Next" />
+            </label>
+          </div>
+        )}
+      </div>
+
+      <div className="model-section">
+        <h3>定数</h3>
+        {draft.constants.length === 0 && <div className="model-empty">定数はありません</div>}
+        {draft.constants.map((c, i) => (
+          <div className="const-row" key={i}>
+            <input
+              value={c.name}
+              placeholder="名前"
+              onChange={(e) => update({ constants: draft.constants.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
+            />
+            <span className="eq">=</span>
+            <input
+              className="const-value"
+              value={c.value}
+              placeholder="値（例: 3, {1, 2}, &quot;a&quot;）"
+              onChange={(e) => update({ constants: draft.constants.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) })}
+            />
+            <button className="tool" onClick={() => update({ constants: draft.constants.filter((_, j) => j !== i) })}>×</button>
+          </div>
+        ))}
+        <button className="tool" onClick={() => update({ constants: [...draft.constants, { name: '', value: '' }] })}>＋ 定数を追加</button>
+      </div>
+
+      <div className="model-section">
+        <h3>不変条件</h3>
+        <textarea
+          rows={Math.max(2, draft.invariants.length + 1)}
+          value={draft.invariants.join('\n')}
+          placeholder="Invariant"
+          onChange={(e) => update({ invariants: e.target.value.split('\n') })}
+        />
+        <h3>プロパティ</h3>
+        <textarea
+          rows={Math.max(2, draft.properties.length + 1)}
+          value={draft.properties.join('\n')}
+          placeholder="Property"
+          onChange={(e) => update({ properties: e.target.value.split('\n') })}
+        />
+      </div>
+
+      <div className="model-section">
+        <h3>詳細</h3>
+        <div className="field-row">
+          <label className="field">SYMMETRY
+            <input value={draft.symmetry} onChange={(e) => update({ symmetry: e.target.value })} />
+          </label>
+          <label className="field">CONSTRAINT
+            <input value={draft.constraint} onChange={(e) => update({ constraint: e.target.value })} />
+          </label>
+        </div>
+        <label className="field">CHECK_DEADLOCK
+          <select
+            value={draft.checkDeadlock === false ? 'false' : draft.checkDeadlock === true ? 'true' : 'default'}
+            onChange={(e) => update({ checkDeadlock: e.target.value === 'default' ? null : e.target.value === 'true' })}
+          >
+            <option value="default">既定（検査する）</option>
+            <option value="true">TRUE</option>
+            <option value="false">FALSE（検査しない）</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="model-note">
+        フォーム編集ではコメントと未知の設定行は保持されません。詳細な設定は「テキストで開く」を利用してください。
+      </div>
+    </div>
+  );
+}
+
+function HistoryPanel({ runs, selected, onShow, onRerun, onRestore, onDelete, onClear, onExport }) {
+  return (
+    <div className="history-panel">
+      <div className="history-head">
+        <span>実行履歴（最大 20 件）</span>
+        <div className="spacer" />
+        <button className="tool" onClick={onClear} disabled={runs.length === 0}>すべて削除</button>
+      </div>
+      {runs.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-icon info">◷</div>
+          <p>実行履歴はありません</p>
+          <small>検証を実行すると、結果・反例・ログ・構成がブラウザ内（IndexedDB）に保存されます。</small>
+        </div>
+      ) : (
+        runs.map((run) => (
+          <div key={run.id} className={`history-item ${selected?.id === run.id ? 'active' : ''}`}>
+            <button className="history-main" onClick={() => onShow(run)}>
+              <span className={`hist-status ${run.result?.ok ? 'ok' : 'err'}`}>{run.result?.ok ? '✓' : '✕'}</span>
+              <span className="hist-label">{run.label}</span>
+              <span className="hist-meta">
+                {new Date(run.at).toLocaleString()} · {run.result?.stats?.distinct ?? '—'} states
+              </span>
+            </button>
+            <span className="history-actions">
+              <button onClick={() => onShow(run)}>結果</button>
+              <button onClick={() => onRerun(run)}>再実行</button>
+              <button onClick={() => onRestore(run)}>復元</button>
+              <button onClick={() => onExport(run)}>JSON</button>
+              <button onClick={() => onDelete(run)}>×</button>
+            </span>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+function ResultCard({ result, running, status, onJump }) {
+  if (!result) {
+    return (
+      <div className="result-card idle">
+        <div className="rc-title">{running ? 'TLC を実行しています…' : '準備完了'}</div>
+        <p>
+          {running
+            ? status.message
+            : '検証対象（▶）と設定（✓）を確認して「検証実行」を押してください。PlusCal は自動で TLA+ に変換されます。'}
+        </p>
+        {!running && (
+          <ul className="hints">
+            <li><b>補完</b> — 編集中に候補表示 / Ctrl+Space</li>
+            <li><b>Lint</b> — 構文は自動、SANY はボタンで実行</li>
+            <li><b>ナビゲーション</b> — F12 定義 / Shift+F12 参照</li>
+            <li><b>検証</b> — TLC の統計と反例トレースを表示</li>
+          </ul>
+        )}
+      </div>
+    );
+  }
+
+  const stats = result.stats || {};
+  return (
+    <div className={`result-card ${result.ok ? 'ok' : 'error'}`}>
+      <div className="rc-title">
+        {result.ok ? '✓ 検証成功' : '✕ 検証失敗'}
+        {result.error && <span className="rc-error">{result.error}</span>}
+      </div>
+      {result.stage && <div className="rc-stage">stage: {result.stage}</div>}
+      <div className="stats">
+        <Stat label="生成状態" value={stats.generated} />
+        <Stat label="到達状態" value={stats.distinct} />
+        <Stat label="探索深さ" value={stats.depth} />
+        <Stat label="時間" value={stats.seconds != null ? `${stats.seconds}s` : undefined} />
+      </div>
+      {result.coverage && (
+        <details className="coverage">
+          <summary>カバレッジ</summary>
+          <pre>{result.coverage}</pre>
+        </details>
+      )}
+      {result.trace?.length > 0 && (
+        <div className="trace">
+          <div className="trace-title">反例トレース（{result.trace.length} 状態）</div>
+          {result.trace.map((s) => (
+            <details key={s.index} className="trace-state" open={s.index === result.trace.length}>
+              <summary>
+                <span className="state-badge">State {s.index}</span>
+                <span className="state-pred">{s.predicate}</span>
+              </summary>
+              <pre>{s.lines.join('\n')}</pre>
+            </details>
+          ))}
+        </div>
+      )}
+      {result.diagnostics?.length > 0 && (
+        <div className="rc-diags">
+          {result.diagnostics.map((d, i) => (
+            <button key={i} className="diag err" onClick={() => onJump(d)}>
+              <span className="diag-icon">✕</span>
+              <span className="diag-body">
+                <span className="diag-msg">{d.message}</span>
+                <span className="diag-meta">
+                  {d.file ? `${d.file} · ` : ''}{d.line}:{d.col}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value }) {
+  return (
+    <div className="stat">
+      <span className="stat-value">{value ?? '—'}</span>
+      <span className="stat-label">{label}</span>
+    </div>
+  );
+}
+
+function offsetToLineCol(text, offset) {
+  const pos = Math.max(0, Math.min(offset, text.length));
+  const before = text.slice(0, pos);
+  return {
+    line: before.split('\n').length,
+    col: pos - (before.lastIndexOf('\n') + 1) + 1,
+  };
+}
+
+function toDiagItems(list, files, mainId) {
+  const out = [];
+  const byFile = new Map();
+  for (const d of list) {
+    const file = files.find((f) => f.name === d.file)
+      || files.find((f) => f.id === mainId)
+      || files.find((f) => f.name.endsWith('.tla'));
+    const text = file?.content || '';
+    const from = lineColToOffset(text, d.line || 1, d.col || 1);
+    let to = d.endLine ? lineColToOffset(text, d.endLine, d.endCol || d.col || 1) : from + 1;
+    if (to <= from) to = Math.min(from + 1, text.length);
+    const item = {
+      fileId: file?.id,
+      fileName: file?.name || d.file || '?',
+      from: Math.min(from, Math.max(0, text.length - 1)),
+      to,
+      severity: d.severity === 'warning' ? 'warning' : 'error',
+      message: d.message,
+      source: d.source,
+      line: d.line || 1,
+      col: d.col || 1,
+      endLine: d.endLine,
+      endCol: d.endCol,
+    };
+    out.push(item);
+    if (file) {
+      const arr = byFile.get(file.id) || [];
+      arr.push({ from: item.from, to: item.to, severity: item.severity, message: item.message, source: item.source });
+      byFile.set(file.id, arr);
+    }
+  }
+  return { items: out, byFile };
+}
+
+function mergeDiagItems(a, b) {
+  const seen = new Set();
+  const out = [];
+  for (const d of [...a, ...b]) {
+    const key = `${d.fileName}:${d.line}:${d.col}:${d.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(d);
+  }
+  return out.sort((x, y) => (x.fileName || '').localeCompare(y.fileName || '') || (x.line || 0) - (y.line || 0));
+}

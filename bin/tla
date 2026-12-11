@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# TLA+ CLI wrappers — Java always runs inside the Docker sandbox image.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+JAR="$ROOT/tools/tla2tools.jar"
+IMAGE="${TLA_IMAGE:-tlaplus-studio-jre:17}"
+WORKDIR="$(pwd)"
+
+usage() {
+  echo "usage: $(basename "$0") <command> [args...]"
+  echo "commands: pcal | sany | tlc | version"
+}
+
+run_in_docker() {
+  docker run --rm --name "tlaplus-cli-$$" \
+    --network none --read-only --tmpfs /tmp:rw,size=128m \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --user "$(id -u):$(id -g)" \
+    -v "$WORKDIR:/work:rw" \
+    -v "$JAR:/opt/tla2tools.jar:ro" \
+    -w /work --pull=never \
+    "$IMAGE" \
+    -XX:+UseParallelGC -XX:-UsePerfData -Djava.io.tmpdir=/tmp \
+    -cp /opt/tla2tools.jar "$@"
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  pcal)    run_in_docker pcal.trans "$@" ;;
+  sany)    run_in_docker tla2sany.SANY "$@" ;;
+  tlc)     run_in_docker tlc2.TLC "$@" ;;
+  version) run_in_docker -version ;;
+  *) usage; exit 1 ;;
+esac

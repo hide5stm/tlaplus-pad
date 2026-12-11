@@ -1,0 +1,39 @@
+{
+  "name": "tlaplus-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser frontend for TLA+ / PlusCal (C-syntax) with completion, lint and TLC verification",
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm:server\" \"npm:web\"",
+    "server": "node server/index.mjs",
+    "web": "vite --config web/vite.config.js",
+    "build": "vite build --config web/vite.config.js",
+    "preview": "vite preview --config web/vite.config.js",
+    "test:e2e": "node web/test/e2e.mjs",
+    "docker:build": "docker build -t tlaplus-studio-jre:17 docker",
+    "docker:status": "docker image inspect tlaplus-studio-jre:17 --format '{{.Id}}'"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.19.0",
+    "@codemirror/commands": "^6.8.1",
+    "@codemirror/language": "^6.11.3",
+    "@codemirror/lint": "^6.9.0",
+    "@codemirror/search": "^6.5.11",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.6",
+    "@lezer/highlight": "^1.2.1",
+    "@lumis-sh/wasm-tlaplus": "^0.26.2",
+    "express": "^4.21.2",
+    "fflate": "^0.8.4",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "web-tree-sitter": "^0.27.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.4",
+    "concurrently": "^9.2.1",
+    "playwright-core": "^1.65.2",
+    "vite": "^7.1.9"
+  }
+}

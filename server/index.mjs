@@ -1,0 +1,294 @@
+import express from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JAR, ROOT, isPlusCal, makeRunDir, removeRunDir } from './java.mjs';
+import { cleanupOrphans, dockerStatus, runJvm } from './docker.mjs';
+import { parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './parse.mjs';
+import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
+import { parseJsonTrace } from './trace-json.mjs';
+import {
+  DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
+} from './workspace.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
+const MAX_ACTIVE = 3;
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '4mb' }));
+
+const active = new Set();
+
+app.get('/api/health', async (_req, res) => {
+  const docker = await dockerStatus();
+  let jar = false;
+  try {
+    await fs.access(JAR);
+    jar = true;
+  } catch {
+    jar = false;
+  }
+  res.status(docker.ok && jar ? 200 : 503).json({
+    ok: docker.ok && jar,
+    jar: jar ? path.relative(ROOT, JAR) : null,
+    version: 'tla2tools v1.8.0',
+    docker,
+  });
+});
+
+/**
+ * POST /api/translate  { files, main }  (legacy: { spec })
+ * Runs pcal.trans for every PlusCal module in the workspace.
+ */
+app.post('/api/translate', async (req, res) => {
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  const dir = await makeRunDir();
+  try {
+    await writeTlaFiles(dir, ws.files);
+    const { translations, diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
+    res.json({
+      ok: diagnostics.length === 0,
+      pluscal: ws.tlaNames.some((n) => isPlusCal(ws.files.get(n))),
+      main: ws.main,
+      translated: translations[ws.main] || ws.files.get(ws.main) || '',
+      translations,
+      diagnostics,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: describeError(err) });
+  } finally {
+    await removeRunDir(dir);
+  }
+});
+
+/**
+ * POST /api/lint  { files, main }
+ * PlusCal translation + SANY semantic analysis of the main module.
+ */
+app.post('/api/lint', async (req, res) => {
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  const dir = await makeRunDir();
+  try {
+    await writeTlaFiles(dir, ws.files);
+
+    const { translations, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    const translated = translations[ws.main] || ws.files.get(ws.main) || '';
+    if (pcalDiags.length > 0) {
+      return res.json({
+        ok: false, stage: 'pcal', diagnostics: pcalDiags,
+        main: ws.main, translated, translations,
+      });
+    }
+
+    const sany = await runJvm('tla2sany.SANY', [ws.main], { runDir: dir, timeoutMs: 45_000 });
+    const output = `${sany.stdout}\n${sany.stderr}`;
+    const diagnostics = attachFiles(
+      parseSanyDiagnostics(output), moduleToFile(translations), ws.main,
+    );
+    const ok = diagnostics.every((d) => d.severity !== 'error');
+    res.json({
+      ok,
+      stage: 'sany',
+      main: ws.main,
+      diagnostics,
+      translated,
+      translations,
+      output: ok ? tail(output, 12) : tail(output, 60),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: describeError(err) });
+  } finally {
+    await removeRunDir(dir);
+  }
+});
+
+/**
+ * POST /api/verify  { files, main, cfg, options }
+ * Runs TLC in a Docker sandbox and streams progress as Server-Sent Events.
+ */
+app.post('/api/verify', async (req, res) => {
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  if (active.size >= MAX_ACTIVE) {
+    return res.status(429).json({ ok: false, error: '同時実行数が上限に達しています。しばらく待ってください。' });
+  }
+
+  const options = normalizeOptions(req.body?.options);
+  const jobId = Math.random().toString(36).slice(2);
+  active.add(jobId);
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  const send = (obj) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+
+  let dir;
+  let child = null;
+  let aborted = false;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      child?.kill?.();
+    }
+  });
+
+  try {
+    const docker = await dockerStatus();
+    if (!docker.ok) {
+      send({
+        type: 'result', ok: false, stage: 'sandbox',
+        error: `Docker サンドボックスを利用できません: ${docker.error}`,
+        diagnostics: [], trace: [],
+      });
+      return;
+    }
+
+    dir = await makeRunDir();
+    await writeTlaFiles(dir, ws.files);
+
+    if (ws.tlaNames.some((n) => isPlusCal(ws.files.get(n)))) {
+      send({ type: 'status', phase: 'translate', message: 'PlusCal を TLA+ に変換中…' });
+    }
+    const { translations, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    if (pcalDiags.length > 0) {
+      send({
+        type: 'result', ok: false, stage: 'pcal',
+        error: 'PlusCal の変換に失敗しました', diagnostics: pcalDiags, trace: [],
+      });
+      return;
+    }
+
+    const cfgPath = path.join(dir, 'model.cfg');
+    await fs.writeFile(cfgPath, ws.cfg || DEFAULT_CFG, 'utf8');
+
+    const modeLabel = options.mode === 'simulate'
+      ? `simulation (${options.simulations} traces, depth ${options.depth})`
+      : options.mode === 'dfs'
+        ? `DFS (dfid ${options.dfidDepth})`
+        : 'BFS';
+    send({
+      type: 'status',
+      phase: 'run',
+      message: `TLC 起動 [${modeLabel}] (workers=${options.workers}, timeout=${options.timeoutSec}s, -Xmx${options.memoryMb}m)`,
+    });
+    send({ type: 'translations', translations, main: ws.main });
+
+    const traceName = 'trace.json';
+    const tlcArgs = buildTlcArgs(options, 'model.cfg', ws.main, traceName);
+
+    const result = await runJvm('tlc2.TLC', tlcArgs, {
+      runDir: dir,
+      timeoutMs: options.timeoutSec * 1000,
+      maxOutput: 8_000_000,
+      memoryMb: options.memoryMb,
+      workers: options.workers,
+      onChild: (c) => { child = c; if (aborted) c.kill(); },
+      onLine: (stream, line) => {
+        if (line.length > 4000) line = line.slice(0, 4000) + '…';
+        send({ type: 'log', stream, line });
+      },
+    });
+
+    const output = `${result.stdout}\n${result.stderr}`;
+    const summary = parseTlcResult(output);
+    if (result.timedOut) summary.error = `タイムアウト (${options.timeoutSec}秒) のため TLC を停止しました`;
+    else if (result.overflow) summary.error = '出力が上限を超えたため TLC を停止しました';
+
+    let traceData = null;
+    if (options.mode !== 'simulate') {
+      try {
+        traceData = parseJsonTrace(await fs.readFile(path.join(dir, traceName), 'utf8'));
+      } catch {
+        traceData = null;
+      }
+    }
+
+    const diagnostics = summary.ok
+      ? []
+      : attachFiles(parseSanyDiagnostics(output), moduleToFile(translations), ws.main);
+
+    send({
+      type: 'result',
+      ok: summary.ok && !result.timedOut && !result.overflow,
+      stage: 'tlc',
+      error: summary.error,
+      errors: summary.errors,
+      stats: summary.stats,
+      trace: summary.trace,
+      traceData,
+      coverage: extractCoverage(output),
+      options,
+      main: ws.main,
+      exitCode: result.code,
+      diagnostics,
+    });
+  } catch (err) {
+    send({
+      type: 'result', ok: false, stage: 'sandbox',
+      error: describeError(err), diagnostics: [], trace: [],
+    });
+  } finally {
+    active.delete(jobId);
+    if (dir) await removeRunDir(dir);
+    if (!res.writableEnded) res.end();
+  }
+});
+
+function describeError(err) {
+  const message = String(err?.message || err);
+  if (/docker/i.test(message) || /ENOENT/.test(message)) {
+    return `Docker 実行に失敗しました: ${message}`;
+  }
+  return message;
+}
+
+function tail(text, lines) {
+  return text.split(/\r?\n/).slice(-lines).join('\n').trim();
+}
+
+// Production static hosting (vite build output). During development Vite proxies /api.
+const dist = path.join(ROOT, 'web', 'dist');
+try {
+  await fs.access(dist);
+  app.use(express.static(dist));
+  app.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+} catch {
+  // no build yet
+}
+
+const sandbox = await dockerStatus();
+await cleanupOrphans();
+if (!sandbox.ok) {
+  console.warn(`[sandbox] Docker イメージ ${sandbox.image} を利用できません: ${sandbox.error}`);
+  console.warn('[sandbox] 先に `npm run docker:build` を実行してください。');
+} else {
+  console.log(`[sandbox] docker image ${sandbox.image} (${sandbox.id})`);
+}
+
+app.listen(PORT, HOST, () => {
+  console.log(`TLA+ Studio API listening on http://${HOST}:${PORT}`);
+});
