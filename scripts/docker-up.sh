@@ -10,19 +10,47 @@ chmod 0755 tools
 bash scripts/fetch-tla2tools.sh
 docker build -t tlaplus-pad-jre:17 docker
 
-PAD_UID_VALUE="${PAD_UID:-$(id -u)}"
-PAD_GID_VALUE="${PAD_GID:-$(id -g)}"
+SECURITY_OPTIONS="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
+ROOTLESS=0
+if [[ "$SECURITY_OPTIONS" == *"name=rootless"* ]]; then
+  ROOTLESS=1
+fi
+
+DOCKER_SOCKET_PATH_VALUE="/var/run/docker.sock"
+if [[ "$ROOTLESS" -eq 1 ]]; then
+  if [[ "${DOCKER_HOST:-}" == unix://* ]]; then
+    DOCKER_SOCKET_PATH_VALUE="${DOCKER_HOST#unix://}"
+  else
+    DOCKER_SOCKET_PATH_VALUE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+  fi
+  PAD_UID_VALUE=0
+  PAD_GID_VALUE=0
+  echo "Rootless Docker detected: using $DOCKER_SOCKET_PATH_VALUE (container root maps to the host user)."
+else
+  PAD_UID_VALUE="${PAD_UID:-$(id -u)}"
+  PAD_GID_VALUE="${PAD_GID:-$(id -g)}"
+fi
 
 if [[ -f .env ]]; then
-  echo "Using existing .env (not overwritten)."
-  if ! grep -q '^PAD_UID=' .env; then echo "PAD_UID=$PAD_UID_VALUE" >> .env; fi
-  if ! grep -q '^PAD_GID=' .env; then echo "PAD_GID=$PAD_GID_VALUE" >> .env; fi
+  echo "Using existing .env (mode-specific keys are updated)."
+  update_env() {
+    local key="$1" value="$2"
+    if grep -q "^${key}=" .env; then
+      sed -i "s|^${key}=.*|${key}=${value}|" .env
+    else
+      echo "${key}=${value}" >> .env
+    fi
+  }
+  update_env PAD_UID "$PAD_UID_VALUE"
+  update_env PAD_GID "$PAD_GID_VALUE"
+  update_env DOCKER_SOCKET_PATH "$DOCKER_SOCKET_PATH_VALUE"
 else
   cat > .env <<EOF
 PAD_HOST_RUNTIME_DIR=$ROOT/runtime
 PAD_HOST_JAR=$ROOT/tools/tla2tools.jar
 PAD_UID=$PAD_UID_VALUE
 PAD_GID=$PAD_GID_VALUE
+DOCKER_SOCKET_PATH=$DOCKER_SOCKET_PATH_VALUE
 TLA_IMAGE=tlaplus-pad-jre:17
 TLC_MAX_DISK_MB=512
 EOF

@@ -8,6 +8,14 @@ const CONTAINER_WORK = '/work';
 const HOST_RUNTIME_DIR = path.resolve(process.env.TLA_HOST_RUNTIME_DIR || RUNTIME_DIR);
 const HOST_JAR = path.resolve(process.env.TLA_HOST_JAR || JAR);
 
+let rootlessCache = null;
+export async function isRootlessDocker() {
+  if (rootlessCache !== null) return rootlessCache;
+  const result = await execDocker(['info', '--format', '{{json .SecurityOptions}}']);
+  rootlessCache = /name=rootless/.test(result.stdout || '');
+  return rootlessCache;
+}
+
 function execDocker(args, timeout = 5000) {
   return new Promise((resolve) => {
     execFile('docker', args, { timeout }, (error, stdout, stderr) => {
@@ -26,12 +34,16 @@ export async function dockerStatus() {
       error: result.stderr.trim() || 'Docker イメージが見つかりません',
     };
   }
+  const rootless = await isRootlessDocker();
   return {
     ok: true,
     engine: 'docker',
     image: IMAGE,
     id: result.stdout.trim().slice(0, 19),
-    isolation: 'network=none, read-only rootfs, cap-drop ALL, unprivileged user',
+    rootless,
+    isolation: rootless
+      ? 'network=none, read-only rootfs, cap-drop ALL, rootless Docker'
+      : 'network=none, read-only rootfs, cap-drop ALL, unprivileged user',
   };
 }
 
@@ -55,7 +67,8 @@ export async function cleanupOrphans() {
  * Returns the same shape as the previous in-process runner:
  * { code, signal, stdout, stderr, timedOut, overflow }
  */
-export function runJvm(mainClass, args, opts = {}) {
+export async function runJvm(mainClass, args, opts = {}) {
+  const rootless = await isRootlessDocker();
   const {
     runDir,
     timeoutMs = 60_000,
@@ -92,7 +105,7 @@ export function runJvm(mainClass, args, opts = {}) {
     '--ulimit', 'nofile=2048',
     '--ulimit', `fsize=${Math.max(64, maxDiskMb) * 1024 * 1024}`,
     '--stop-timeout', '1',
-    ...(uid !== null ? ['--user', `${uid}:${gid ?? uid}`] : []),
+    ...(uid !== null && !rootless ? ['--user', `${uid}:${gid ?? uid}`] : []),
     '-v', `${path.join(HOST_RUNTIME_DIR, path.basename(runDir))}:${CONTAINER_WORK}:rw`,
     '-v', `${HOST_JAR}:${CONTAINER_JAR}:ro`,
     '-w', CONTAINER_WORK,

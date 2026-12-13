@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.3';
+  const studioVersion = versions?.studio || '0.2.4';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -2057,7 +2057,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.3';
+  const studio = v?.studio || '0.2.4';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],

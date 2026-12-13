@@ -26,9 +26,16 @@
 
 Issues #9〜#14 は v0.2.3 でクローズ済みです。
 
+## v0.2.4（対応済み）
+
+- [x] Rootless Docker 対応（ソケット検出・UID/GID 0・専用 compose 設定）
+- [x] `docs/rootless-docker.md` と切替手順を追加
+- [x] rootless 環境で compose スモーク / E2E 65 項目を確認
+
 ## Backlog
 
-- Docker socket を完全に排除する構成（rootless Docker / dedicated runner / socket-free mode）
+- Rootless Docker を CI で自動検証（GitHub-hosted runner 向け）
+- Docker socket を完全に排除する構成（dedicated runner / socket-free mode）
 - Docker イメージの一般配布（GHCR/Docker Hub）と OCI ラベル・SBOM の整備
 - 大規模仕様向けの TLC ディスク quota / 専用ボリューム運用
 - 定期的な Dependabot minor/patch 更新の取り込み

@@ -24,7 +24,8 @@ When running Pad in Docker, a dedicated `socket-proxy` container receives the
 Docker socket read-only and exposes only the API endpoints needed to start and
 remove TLC containers. The Pad container itself does not mount the socket.
 The proxy can still create containers, so a compromised Pad/proxy still has
-significant Docker control. Only run it in an environment you trust.
+significant Docker control. Rootless Docker is supported and recommended where
+possible; see `docs/rootless-docker.md`. Only run Pad in an environment you trust.
 
 ## Reporting
 

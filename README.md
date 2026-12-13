@@ -33,7 +33,8 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 .
 ├── docker/Dockerfile       # TLC 実行用 JRE イメージ
 ├── docker/app.Dockerfile   # Pad 本体（Node API + ビルド済みフロント）
-├── docker-compose.yml      # Pad + TLC サンドボックスの構成
+├── docker-compose.yml      # Pad + socket-proxy + TLC サンドボックスの構成
+├── docs/rootless-docker.md # rootless Docker の手順
 ├── scripts/
 │   ├── fetch-tla2tools.sh  # 公式 JAR の取得 + SHA-256 検証
 │   └── docker-up.sh        # セットアップ + compose 起動
@@ -109,6 +110,19 @@ npm run docker:up
 - `./runtime` と `./tools` を共有し、TLC コンテナにはホスト側パスを渡す
 
 `PAD_ALLOWED_HOSTS` を変更すると、LAN 内のホスト名でもアクセスできます（既定は `127.0.0.1,localhost`）。
+
+### Rootless Docker
+
+Rootless Docker にも対応しています。Pad は rootless ソケットを検出し、コンテナをホストユーザーの namespace で実行します。
+
+```bash
+dockerd-rootless-setuptool.sh install --force
+systemctl --user enable --now docker
+export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+npm run docker:up
+```
+
+詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。
 
 **注意:** `socket-proxy` は Docker API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
 
@@ -230,7 +244,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.3` を常時表示
+- ヘッダーのタイトル横に `v0.2.4` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
 
