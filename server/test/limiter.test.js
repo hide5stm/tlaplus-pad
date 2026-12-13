@@ -23,3 +23,21 @@ test('rejects when the queue is full', async () => {
   await assert.rejects(() => limiter.acquire(), /混み合っています/);
   release();
 });
+
+test('queued requests can be aborted', async () => {
+  const limiter = createLimiter(1, 2);
+  const release = await limiter.acquire();
+  const controller = new AbortController();
+  const waiting = limiter.acquire(controller.signal);
+  controller.abort();
+  await assert.rejects(waiting, (err) => err.name === 'AbortError');
+  assert.equal(limiter.queued, 0);
+  release();
+});
+
+test('queued requests time out', async () => {
+  const limiter = createLimiter(1, 2, { queueTimeoutMs: 20 });
+  const release = await limiter.acquire();
+  await assert.rejects(limiter.acquire(), (err) => err.code === 'QUEUE_TIMEOUT');
+  release();
+});

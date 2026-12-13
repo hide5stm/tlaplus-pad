@@ -8,3 +8,4 @@ tools/*.jar
 *.log
 web/test
 *.tgz
+licenses/npm

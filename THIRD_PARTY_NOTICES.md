@@ -42,6 +42,13 @@ not modified. Build output (`web/dist`) is not committed to this repository.
 | @lumis-sh/wasm-tlaplus | MIT | https://www.npmjs.com/package/@lumis-sh/wasm-tlaplus |
 | web-tree-sitter | MIT | https://github.com/tree-sitter/tree-sitter |
 
+## Docker socket proxy
+
+- Component: Tecnativa docker-socket-proxy
+- License: Apache-2.0
+- Source: https://github.com/Tecnativa/docker-socket-proxy
+- Use: restricts the Docker API endpoints exposed to the Pad container
+
 ## Docker base images
 
 | Image | License / notes |

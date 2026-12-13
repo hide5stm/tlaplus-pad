@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module",
   "engines": {
@@ -28,7 +28,9 @@
     "docker:build:app": "docker compose build pad",
     "docker:up": "bash scripts/docker-up.sh",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f pad"
+    "docker:logs": "docker compose logs -f pad",
+    "licenses:collect": "node scripts/collect-npm-licenses.mjs",
+    "sbom": "npm sbom --sbom-format=spdx"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",

@@ -104,12 +104,13 @@ npm run docker:up
 構成:
 
 - `pad` コンテナ: Node API + ビルド済みフロント。`127.0.0.1:8787` のみ公開
-- TLC コンテナ: Pad から Docker socket 経由で 1 実行ごとに起動
+- `socket-proxy` コンテナ: Docker API の必要エンドポイントだけを許可（Pad は直接 socket をマウントしない）
+- TLC コンテナ: Pad から socket-proxy 経由で 1 実行ごとに起動
 - `./runtime` と `./tools` を共有し、TLC コンテナにはホスト側パスを渡す
 
 `PAD_ALLOWED_HOSTS` を変更すると、LAN 内のホスト名でもアクセスできます（既定は `127.0.0.1,localhost`）。
 
-**注意:** `pad` コンテナは Docker socket をマウントするため、ホストの Docker を操作できる権限を持ちます。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
+**注意:** `socket-proxy` は Docker API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
 
 ## Docker サンドボックス
 
@@ -229,7 +230,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.2` を常時表示
+- ヘッダーのタイトル横に `v0.2.3` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
 
@@ -283,6 +284,10 @@ Docker イメージのビルドが必要です。Playwright + システム Chrom
 - 実行履歴はブラウザの IndexedDB に最大 20 件保存されます。
 - cfg フォーム編集ではコメントや未知の行は保持されません。詳細設定はテキスト編集を使用してください。
 - 複数モジュールで `EXTENDS` を使う場合、ファイル名と `MODULE` 名を一致させてください（インポート・リネーム時に自動調整）。
+
+## SBOM
+
+`npm run sbom` で SPDX SBOM を生成できます。GitHub Release 公開時には `sbom.spdx.json` が自動で添付されます。
 
 ## ロードマップ / 残課題
 

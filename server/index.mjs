@@ -12,6 +12,7 @@ import { createLimiter } from './limiter.js';
 import { mapCoverageText } from './line-map.js';
 import { runSucceeded } from './run-status.mjs';
 import { hostnameOf } from './host.mjs';
+import { requestAbortSignal } from './request-signal.mjs';
 import { evaluateExpression } from './eval.mjs';
 import {
   DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
@@ -40,6 +41,23 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '4mb' }));
 
 const limiter = createLimiter(3, 10);
+
+async function acquireSlot(req, res) {
+  const { signal, cleanup } = requestAbortSignal(req, res);
+  try {
+    const release = await limiter.acquire(signal);
+    return { release, signal, cleanup };
+  } catch (err) {
+    cleanup();
+    return { error: err };
+  }
+}
+
+function sendSlotError(res, err) {
+  if (res.headersSent || res.writableEnded) return;
+  const status = err.code === 'BUSY' ? 429 : 408;
+  res.status(status).json({ ok: false, error: err.message });
+}
 const VERSIONS = await readVersions();
 
 app.get('/api/health', async (_req, res) => {
@@ -73,17 +91,14 @@ app.post('/api/translate', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  let release;
-  try {
-    release = await limiter.acquire();
-  } catch {
-    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
-  }
+  const slot = await acquireSlot(req, res);
+  if (slot.error) return sendSlotError(res, slot.error);
+  const { release, signal, cleanup } = slot;
   let dir;
   try {
     dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
-    const { translations, diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { translations, diagnostics } = await translateAll(dir, ws.files, ws.tlaNames, { signal });
     res.json({
       ok: diagnostics.length === 0,
       pluscal: ws.tlaNames.some((n) => isPlusCal(ws.files.get(n))),
@@ -93,10 +108,9 @@ app.post('/api/translate', async (req, res) => {
       diagnostics,
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: describeError(err) });
+    if (!res.headersSent && !res.writableEnded) res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    if (dir) await removeRunDir(dir);
-    release();
+    try { if (dir) await removeRunDir(dir); } finally { release(); cleanup(); }
   }
 });
 
@@ -111,18 +125,15 @@ app.post('/api/lint', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  let release;
-  try {
-    release = await limiter.acquire();
-  } catch {
-    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
-  }
+  const slot = await acquireSlot(req, res);
+  if (slot.error) return sendSlotError(res, slot.error);
+  const { release, signal, cleanup } = slot;
   let dir;
   try {
     dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
 
-    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames, { signal });
     const translated = translations[ws.main] || ws.files.get(ws.main) || '';
     if (pcalDiags.length > 0) {
       return res.json({
@@ -131,7 +142,7 @@ app.post('/api/lint', async (req, res) => {
       });
     }
 
-    const sany = await runJvm('tla2sany.SANY', [ws.main], { runDir: dir, timeoutMs: 45_000 });
+    const sany = await runJvm('tla2sany.SANY', [ws.main], { runDir: dir, timeoutMs: 45_000, signal });
     const output = `${sany.stdout}\n${sany.stderr}`;
     const diagnostics = attachFiles(
       parseSanyDiagnostics(output), moduleToFile(translations), ws.main, lineMaps,
@@ -150,10 +161,9 @@ app.post('/api/lint', async (req, res) => {
       output: ok ? tail(output, 12) : tail(output, 60),
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: describeError(err) });
+    if (!res.headersSent && !res.writableEnded) res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    if (dir) await removeRunDir(dir);
-    release();
+    try { if (dir) await removeRunDir(dir); } finally { release(); cleanup(); }
   }
 });
 
@@ -172,17 +182,14 @@ app.post('/api/eval', async (req, res) => {
   if (!expression || expression.length > 10_000) {
     return res.status(400).json({ ok: false, error: '評価する式を指定してください' });
   }
-  let release;
-  try {
-    release = await limiter.acquire();
-  } catch {
-    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
-  }
+  const slot = await acquireSlot(req, res);
+  if (slot.error) return sendSlotError(res, slot.error);
+  const { release, signal, cleanup } = slot;
   let dir;
   try {
     dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
-    const { diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { diagnostics } = await translateAll(dir, ws.files, ws.tlaNames, { signal });
     if (diagnostics.length > 0) {
       return res.status(400).json({
         ok: false, error: 'PlusCal の変換に失敗しました', diagnostics,
@@ -195,13 +202,13 @@ app.post('/api/eval', async (req, res) => {
       expression,
       timeoutMs: 30_000,
       memoryMb: 512,
+      signal,
     });
     res.json({ ...result, main: ws.main, expression });
   } catch (err) {
-    res.status(500).json({ ok: false, error: describeError(err) });
+    if (!res.headersSent && !res.writableEnded) res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    if (dir) await removeRunDir(dir);
-    release();
+    try { if (dir) await removeRunDir(dir); } finally { release(); cleanup(); }
   }
 });
 
@@ -216,12 +223,9 @@ app.post('/api/verify', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  let release;
-  try {
-    release = await limiter.acquire();
-  } catch {
-    return res.status(429).json({ ok: false, error: '同時実行数が上限に達しています。しばらく待ってください。' });
-  }
+  const slot = await acquireSlot(req, res);
+  if (slot.error) return sendSlotError(res, slot.error);
+  const { release, signal, cleanup } = slot;
 
   const options = normalizeOptions(req.body?.options);
 
@@ -264,7 +268,7 @@ app.post('/api/verify', async (req, res) => {
     if (ws.tlaNames.some((n) => isPlusCal(ws.files.get(n)))) {
       send({ type: 'status', phase: 'translate', message: 'PlusCal を TLA+ に変換中…' });
     }
-    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames, { signal });
     if (pcalDiags.length > 0) {
       send({
         type: 'result', ok: false, stage: 'pcal',
@@ -297,6 +301,7 @@ app.post('/api/verify', async (req, res) => {
       maxOutput: 8_000_000,
       memoryMb: options.memoryMb,
       workers: options.workers,
+      signal,
       onChild: (c) => { child = c; if (aborted) c.kill(); },
       onLine: (stream, line) => {
         if (line.length > 4000) line = line.slice(0, 4000) + '…';
@@ -367,8 +372,7 @@ app.post('/api/verify', async (req, res) => {
       error: describeError(err), diagnostics: [], trace: [],
     });
   } finally {
-    if (dir) await removeRunDir(dir);
-    release();
+    try { if (dir) await removeRunDir(dir); } finally { release(); cleanup(); }
     if (!res.writableEnded) res.end();
   }
 });

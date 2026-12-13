@@ -10,7 +10,7 @@ import { runJvm } from './docker.mjs';
  * evaluates to TRUE, so the check itself never fails.
  */
 export async function evaluateExpression({
-  runDir, mainName, cfg = '', expression, timeoutMs = 30_000, memoryMb = 512,
+  runDir, mainName, cfg = '', expression, timeoutMs = 30_000, memoryMb = 512, signal = null,
 }) {
   const expressionText = `LET v == (${expression}) IN Print("EVAL", v) = v`;
   await fs.writeFile(path.join(runDir, 'model.cfg'), cfg || 'SPECIFICATION Spec\n', 'utf8');
@@ -18,7 +18,7 @@ export async function evaluateExpression({
   const result = await runJvm(
     'tlc2.TLC',
     ['-config', 'model.cfg', '-workers', '1', '-dfid', '1', '-inv', expressionText, mainName],
-    { runDir, timeoutMs, memoryMb, workers: 1, maxOutput: 2_000_000 },
+    { runDir, timeoutMs, memoryMb, workers: 1, maxOutput: 2_000_000, signal },
   );
   const output = `${result.stdout}\n${result.stderr}`;
   const match = /^"EVAL"\s+(.*)$/m.exec(output);

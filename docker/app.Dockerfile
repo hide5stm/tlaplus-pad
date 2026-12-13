@@ -6,7 +6,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
 COPY web ./web
+COPY scripts ./scripts
 RUN npm ci
+RUN npm run licenses:collect
 RUN npm run build
 
 FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
@@ -29,6 +31,7 @@ COPY server ./server
 COPY --from=build /app/web/dist ./web/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_NPM.md ./
 COPY licenses ./licenses
+COPY --from=build /app/licenses/npm ./licenses/npm
 
 USER node
 EXPOSE 8787

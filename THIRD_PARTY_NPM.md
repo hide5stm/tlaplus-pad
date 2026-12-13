@@ -1,7 +1,7 @@
 # Third-party npm packages
 
 このファイルは `npm run notices:npm` で package-lock.json から自動生成されます。
-完全なライセンス本文は、各パッケージの配布物（`node_modules/<name>/LICENSE`）に含まれます。
+完全なライセンス本文は、Docker イメージ内の `licenses/npm/<package>/` に収録されます。
 
 | Package | Version | License | Scope |
 |---|---|---|---|

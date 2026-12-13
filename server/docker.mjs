@@ -64,6 +64,7 @@ export function runJvm(mainClass, args, opts = {}) {
     onChild = null,
     memoryMb = 1024,
     workers = 2,
+    signal = null,
   } = opts;
 
   if (!runDir) throw new Error('runDir is required for sandboxed execution');
@@ -117,6 +118,7 @@ export function runJvm(mainClass, args, opts = {}) {
     let timedOut = false;
     let overflow = false;
     let settled = false;
+    let aborted = false;
 
     let diskExceeded = false;
     let diskTimer = null;
@@ -148,6 +150,15 @@ export function runJvm(mainClass, args, opts = {}) {
 
     if (onChild) onChild({ name, kill: killContainer });
 
+    const onAbort = () => {
+      aborted = true;
+      killContainer();
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     const timer = setTimeout(() => {
       timedOut = true;
       killContainer();
@@ -167,11 +178,12 @@ export function runJvm(mainClass, args, opts = {}) {
     child.stdout.on('data', (c) => feed('stdout', c));
     child.stderr.on('data', (c) => feed('stderr', c));
 
-    const finish = (code, signal, extraError = '') => {
+    const finish = (code, exitSignal, extraError = '') => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (diskTimer) clearInterval(diskTimer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       if (onLine) {
         for (const stream of ['stdout', 'stderr']) {
           const rest = buffers[stream];
@@ -182,16 +194,17 @@ export function runJvm(mainClass, args, opts = {}) {
       execDocker(['rm', '-f', name]);
       resolve({
         code,
-        signal,
+        signal: exitSignal,
         stdout,
         stderr: stderr + extraError,
         timedOut,
         overflow,
         diskExceeded,
+        aborted,
       });
     };
 
     child.on('error', (err) => finish(-1, null, `\n${err.message}`));
-    child.on('close', (code, signal) => finish(code, signal));
+    child.on('close', (code, exitSignal) => finish(code, exitSignal));
   });
 }

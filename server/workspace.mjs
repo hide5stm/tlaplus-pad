@@ -60,7 +60,7 @@ export async function writeTlaFiles(dir, files) {
  * Translate every PlusCal module in the workspace in place.
  * Returns { translations: {name: tlaText}, diagnostics }.
  */
-export async function translateAll(dir, files, tlaNames) {
+export async function translateAll(dir, files, tlaNames, { signal = null } = {}) {
   const translations = {};
   const lineMaps = {};
   const diagnostics = [];
@@ -70,7 +70,7 @@ export async function translateAll(dir, files, tlaNames) {
     const fullPath = path.join(dir, name);
     let translated = original;
     if (isPlusCal(original)) {
-      const result = await runJvm('pcal.trans', [name], { runDir: dir, timeoutMs: 30_000 });
+      const result = await runJvm('pcal.trans', [name], { runDir: dir, timeoutMs: 30_000, signal });
       const output = `${result.stdout}\n${result.stderr}`;
       const diags = parsePcalDiagnostics(output).map((d) => ({ ...d, file: name }));
       if (diags.length > 0) {

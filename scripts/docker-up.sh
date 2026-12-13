@@ -10,18 +10,19 @@ chmod 0755 tools
 bash scripts/fetch-tla2tools.sh
 docker build -t tlaplus-pad-jre:17 docker
 
+PAD_UID_VALUE="${PAD_UID:-$(id -u)}"
+PAD_GID_VALUE="${PAD_GID:-$(id -g)}"
+
 if [[ -f .env ]]; then
   echo "Using existing .env (not overwritten)."
-  if ! grep -q '^PAD_UID=' .env; then echo "PAD_UID=$(id -u)" >> .env; fi
-  if ! grep -q '^PAD_GID=' .env; then echo "PAD_GID=$(id -g)" >> .env; fi
+  if ! grep -q '^PAD_UID=' .env; then echo "PAD_UID=$PAD_UID_VALUE" >> .env; fi
+  if ! grep -q '^PAD_GID=' .env; then echo "PAD_GID=$PAD_GID_VALUE" >> .env; fi
 else
-  DOCKER_GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || id -g)"
   cat > .env <<EOF
 PAD_HOST_RUNTIME_DIR=$ROOT/runtime
 PAD_HOST_JAR=$ROOT/tools/tla2tools.jar
-DOCKER_GID=$DOCKER_GID
-PAD_UID=$(id -u)
-PAD_GID=$(id -g)
+PAD_UID=$PAD_UID_VALUE
+PAD_GID=$PAD_GID_VALUE
 TLA_IMAGE=tlaplus-pad-jre:17
 TLC_MAX_DISK_MB=512
 EOF

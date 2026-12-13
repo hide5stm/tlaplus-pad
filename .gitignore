@@ -25,3 +25,6 @@ web/test/results.json
 # IDE
 .idea/
 .vscode/
+
+# Generated license bundle for container images
+/licenses/npm/

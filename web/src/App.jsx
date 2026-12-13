@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { forceLinting } from '@codemirror/lint';
-import { zipSync, strToU8, strFromU8, Unzip, UnzipInflate } from 'fflate';
+import { zipSync, strToU8 } from 'fflate';
 import { createEditor, setDoc, goToOffset } from './editor.js';
 import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.2';
+  const studioVersion = versions?.studio || '0.2.3';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -2057,7 +2057,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.2';
+  const studio = v?.studio || '0.2.3';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2214,71 +2214,34 @@ function Stat({ label, value }) {
 }
 
 async function readZipEntries(file) {
-  const MAX_FILES = 100;
-  const MAX_TOTAL = 5_000_000;
-  const MAX_FILE = 1_000_000;
-  const entries = [];
-  let total = 0;
-  let aborted = false;
-
-  return new Promise((resolve, reject) => {
-    const unzipper = new Unzip();
-    unzipper.register(UnzipInflate);
-
-    unzipper.onfile = (entry) => {
-      const base = entry.name.split('/').pop();
-      const skip = !base || base.startsWith('.') || !/\.(tla|cfg)$/i.test(base);
-      // Do not call entry.start() for skipped/oversized entries: that would
-      // decompress them. Unzip consumes the compressed bytes without starting.
-      if (skip || entries.length >= MAX_FILES || (entry.size && entry.size > MAX_FILE)) {
-        return;
-      }
-      const chunks = [];
-      let size = 0;
-      entry.ondata = (err, chunk, final) => {
-        if (aborted) return;
-        if (err) {
-          aborted = true;
-          reject(err);
-          return;
-        }
-        size += chunk.length;
-        total += chunk.length;
-        if (size > MAX_FILE || total > MAX_TOTAL) {
-          aborted = true;
-          try { entry.terminate?.(); } catch { /* ignore */ }
-          reject(new Error('展開後のサイズが上限を超えました'));
-          return;
-        }
-        chunks.push(chunk);
-        if (final) {
-          const merged = new Uint8Array(size);
-          let offset = 0;
-          for (const part of chunks) {
-            merged.set(part, offset);
-            offset += part.length;
-          }
-          entries.push({ name: base, content: strFromU8(merged) });
-        }
+  if (file.size > 10_000_000) {
+    throw new Error('ZIP が大きすぎます（上限 10MB）');
+  }
+  const buffer = await file.arrayBuffer();
+  const worker = new Worker(new URL('./zip-worker.js', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        worker.terminate();
+        reject(new Error('ZIP の展開がタイムアウトしました'));
+      }, 30_000);
+      worker.onmessage = (event) => {
+        clearTimeout(timer);
+        worker.terminate();
+        const data = event.data;
+        if (data.ok) resolve(data.entries);
+        else reject(new Error(data.error || 'ZIP の展開に失敗しました'));
       };
-      entry.start();
-    };
-
-    (async () => {
-      const reader = file.stream().getReader();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (aborted) { await reader.cancel(); return; }
-        unzipper.push(value, false);
-      }
-      unzipper.push(new Uint8Array(0), true);
-      if (!aborted) resolve(entries);
-    })().catch((err) => {
-      aborted = true;
-      reject(err);
+      worker.onerror = (event) => {
+        clearTimeout(timer);
+        worker.terminate();
+        reject(new Error(event.message || 'ZIP worker エラー'));
+      };
+      worker.postMessage({ buffer }, [buffer]);
     });
-  });
+  } finally {
+    worker.terminate();
+  }
 }
 
 function offsetToLineCol(text, offset) {
