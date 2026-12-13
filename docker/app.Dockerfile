@@ -27,6 +27,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY server ./server
 COPY --from=build /app/web/dist ./web/dist
+COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_NPM.md ./
+COPY licenses ./licenses
 
 USER node
 EXPOSE 8787

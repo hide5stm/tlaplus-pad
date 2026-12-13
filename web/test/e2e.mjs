@@ -409,6 +409,7 @@ check('F2 の変更が参照側にも反映される', /Twice/.test(mainAfterRen
 
 // --- 12f. ZIP import ------------------------------------------------------
 const zipFiles = {
+  'proj/README.txt': strToU8('this file is not a TLA+ module'),
   'proj/ZipLib.tla': strToU8(`---- MODULE ZipLib ----\nEXTENDS Naturals\n\nValue == 42\n\n====\n`),
   'proj/ZipMain.tla': strToU8(`---- MODULE ZipMain ----\nEXTENDS Naturals, ZipLib\n\nVARIABLE z\n\nInit == z = 0\nNext == z' = z\nInv == z = Value\n====\n`),
   'proj/ZipMain.cfg': strToU8('SPECIFICATION Spec\n'),

@@ -61,7 +61,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 ## セットアップ
 
-必要なもの: **Node.js 18+** と **Docker**（Java のインストールは不要です）。
+必要なもの: **Node.js 22.12+** と **Docker**（Java のインストールは不要です）。
 
 ```bash
 npm install
@@ -229,7 +229,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.1` を常時表示
+- ヘッダーのタイトル横に `v0.2.2` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
 
@@ -284,6 +284,15 @@ Docker イメージのビルドが必要です。Playwright + システム Chrom
 - cfg フォーム編集ではコメントや未知の行は保持されません。詳細設定はテキスト編集を使用してください。
 - 複数モジュールで `EXTENDS` を使う場合、ファイル名と `MODULE` 名を一致させてください（インポート・リネーム時に自動調整）。
 
+## ロードマップ / 残課題
+
+残作業は `TODO.md` と GitHub Issues で管理しています。
+
+- TODO: https://github.com/hide5stm/tlaplus-pad/blob/main/TODO.md
+- Issues: https://github.com/hide5stm/tlaplus-pad/issues
+
+セキュリティ上の問題は GitHub Security Advisories から報告してください。
+
 ## ライセンス
 
 TLA+ Pad の自作コードは **MIT License**（`LICENSE`）です。
@@ -291,7 +300,8 @@ TLA+ Pad の自作コードは **MIT License**（`LICENSE`）です。
 第三者コンポーネントの一覧とライセンスは `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NPM.md` を参照してください。
 
 - TLA+ Tools（MIT）はリポジトリに同梱せず、`scripts/fetch-tla2tools.sh` で公式リリースから取得します。
-- Graphviz（EPL-1.0）は `@viz-js/viz` 経由で利用しています。
+- Graphviz 16.1.3（EPL-2.0）は `@viz-js/viz` 経由で利用しています。
+- Graphviz WASM には Expat 2.11.0（MIT）が含まれます。
 - `packages/emacs-codemirror/` は独立した MIT ライセンスのパッケージです。
 
 ## 免責・非公式性

@@ -20,11 +20,16 @@ the TLA+ Foundation or the official TLA+ Tools project.
 
 ## Graphviz (via @viz-js/viz)
 
-- Component: Graphviz (WebAssembly build distributed by @viz-js/viz)
-- License: Eclipse Public License 1.0 (`licenses/EPL-1.0.txt`)
+- Component: Graphviz 16.1.3 (WebAssembly build distributed by @viz-js/viz 3.32.0)
+- License: Eclipse Public License 2.0 (`licenses/EPL-2.0.txt`)
 - Graphviz source: https://gitlab.com/graphviz/graphviz
 - Viz.js wrapper: https://github.com/mdaines/viz-js (MIT)
+- Release info: https://github.com/mdaines/viz-js/releases/tag/release-viz-3.32.0
 - Use: renders TLC DOT state graphs in the browser
+
+The WASM bundle also contains Expat 2.11.0, which is distributed under the MIT
+license (`licenses/Expat-MIT.txt`). The bundle was built with the Emscripten SDK
+7.0.4.
 
 `@viz-js/viz` and Graphviz are dependencies of the frontend. Graphviz itself is
 not modified. Build output (`web/dist`) is not committed to this repository.

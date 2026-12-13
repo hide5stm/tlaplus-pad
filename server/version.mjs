@@ -33,7 +33,7 @@ function tlcBuildFromManifest(manifest) {
 }
 
 export async function readVersions() {
-  let studio = '0.2.1';
+  let studio = '0.2.2';
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8'));
     studio = pkg.version || studio;

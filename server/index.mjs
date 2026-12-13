@@ -10,6 +10,8 @@ import { parseJsonTrace } from './trace-json.mjs';
 import { readVersions } from './version.mjs';
 import { createLimiter } from './limiter.js';
 import { mapCoverageText } from './line-map.js';
+import { runSucceeded } from './run-status.mjs';
+import { hostnameOf } from './host.mjs';
 import { evaluateExpression } from './eval.mjs';
 import {
   DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
@@ -29,7 +31,7 @@ const allowedHosts = new Set(
     .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
 );
 app.use((req, res, next) => {
-  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  const host = hostnameOf(req.headers.host);
   if (!allowedHosts.has(host)) {
     return res.status(403).json({ ok: false, error: 'Host not allowed' });
   }
@@ -134,7 +136,10 @@ app.post('/api/lint', async (req, res) => {
     const diagnostics = attachFiles(
       parseSanyDiagnostics(output), moduleToFile(translations), ws.main, lineMaps,
     );
-    const ok = diagnostics.every((d) => d.severity !== 'error');
+    const ok = sany.code === 0
+      && !sany.timedOut
+      && !sany.overflow
+      && diagnostics.every((d) => d.severity !== 'error');
     res.json({
       ok,
       stage: 'sany',
@@ -341,7 +346,7 @@ app.post('/api/verify', async (req, res) => {
 
     send({
       type: 'result',
-      ok: summary.ok && !result.timedOut && !result.overflow,
+      ok: runSucceeded(result, summary),
       stage: 'tlc',
       error: summary.error,
       errors: summary.errors,

@@ -26,6 +26,7 @@ curl --fail --location --silent --show-error \
 
 printf '%s  %s\n' "$SHA256" "$tmp" | sha256sum -c -
 
+chmod 0644 "$tmp"
 mv "$tmp" tla2tools.jar
 trap - EXIT
 echo "Installed tools/tla2tools.jar"

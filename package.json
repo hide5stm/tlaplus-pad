@@ -1,8 +1,11 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "description": "Browser frontend for TLA+ / PlusCal (C-syntax) with completion, lint and TLC verification",
   "workspaces": [
     "packages/*"

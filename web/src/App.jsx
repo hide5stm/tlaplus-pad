@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.1';
+  const studioVersion = versions?.studio || '0.2.2';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -2057,7 +2057,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.1';
+  const studio = v?.studio || '0.2.2';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2228,9 +2228,9 @@ async function readZipEntries(file) {
     unzipper.onfile = (entry) => {
       const base = entry.name.split('/').pop();
       const skip = !base || base.startsWith('.') || !/\.(tla|cfg)$/i.test(base);
-      if (skip || entries.length >= MAX_FILES || entry.size > MAX_FILE) {
-        entry.ondata = () => {};
-        entry.start();
+      // Do not call entry.start() for skipped/oversized entries: that would
+      // decompress them. Unzip consumes the compressed bytes without starting.
+      if (skip || entries.length >= MAX_FILES || (entry.size && entry.size > MAX_FILE)) {
         return;
       }
       const chunks = [];
@@ -2246,6 +2246,7 @@ async function readZipEntries(file) {
         total += chunk.length;
         if (size > MAX_FILE || total > MAX_TOTAL) {
           aborted = true;
+          try { entry.terminate?.(); } catch { /* ignore */ }
           reject(new Error('展開後のサイズが上限を超えました'));
           return;
         }
