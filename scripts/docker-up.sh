@@ -36,4 +36,11 @@ else
   docker-compose ps
 fi
 
+for i in $(seq 1 60); do
+  if curl -fsS http://127.0.0.1:8787/api/health >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
 echo "TLA+ Pad: http://127.0.0.1:8787/"

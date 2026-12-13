@@ -65,7 +65,6 @@ export function createLimiter(maxActive = 3, maxQueue = 10, {
             err.code = 'QUEUE_TIMEOUT';
             reject(err);
           }, queueTimeoutMs);
-          entry.timer.unref?.();
         }
         queue.push(entry);
       });

@@ -85,6 +85,11 @@ jobs:
       - run: mkdir -p runtime && chmod 0777 runtime
       - run: rm -f .env
       - run: npm run docker:up
+      - run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/api/health && break
+            sleep 2
+          done
       - run: node scripts/compose-smoke.mjs
       - if: failure()
         run: docker compose logs pad
