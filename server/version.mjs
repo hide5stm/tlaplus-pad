@@ -6,9 +6,10 @@ import { JAR } from './java.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// tla2tools.jar v1.8.0 was built from this revision (see META-INF/MANIFEST.MF).
+// tla2tools.jar v1.8.0 distributed from the official release page.
 const TLA_TOOLS_RELEASE = 'v1.8.0';
-const TLC_BUILD = '2026.12.06.053005';
+// Fallback only; normally derived from META-INF/MANIFEST.MF (Build-TimeStamp).
+const TLC_BUILD_FALLBACK = '2026.12.12.194819';
 
 function readManifest() {
   return new Promise((resolve) => {
@@ -25,8 +26,14 @@ function readManifest() {
   });
 }
 
+function tlcBuildFromManifest(manifest) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(manifest['Build-TimeStamp'] || '');
+  if (!m) return TLC_BUILD_FALLBACK;
+  return `${m[1]}.${m[2]}.${m[3]}.${m[4]}${m[5]}${m[6]}`;
+}
+
 export async function readVersions() {
-  let studio = '0.1.0';
+  let studio = '0.2.1';
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8'));
     studio = pkg.version || studio;
@@ -39,10 +46,10 @@ export async function readVersions() {
     studio,
     tlaTools: {
       release: TLA_TOOLS_RELEASE,
-      implementation: manifest['Implementation-Version'] || '2.0 2026-12-06',
-      build: manifest['Build-TimeStamp'] || '2026-12-06T05:30:05.2Z',
-      git: manifest['X-Git-ShortRevision'] || 'ee917f6',
+      implementation: manifest['Implementation-Version'] || '2.0 2026-12-12',
+      build: manifest['Build-TimeStamp'] || '2026-12-12T19:48:19.720Z',
+      git: manifest['X-Git-ShortRevision'] || '3ebc60c',
     },
-    tlc: TLC_BUILD,
+    tlc: tlcBuildFromManifest(manifest),
   };
 }

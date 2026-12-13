@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Browser frontend for TLA+ / PlusCal (C-syntax) with completion, lint and TLC verification",
@@ -18,7 +18,14 @@
     "test:server": "node --test server/test/*.test.js",
     "test:unit": "npm run test:server && npm run test:package",
     "docker:build": "docker build -t tlaplus-pad-jre:17 docker",
-    "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'"
+    "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
+    "tools:fetch": "bash scripts/fetch-tla2tools.sh",
+    "notices:npm": "node scripts/generate-npm-notices.mjs",
+    "setup": "npm run tools:fetch && npm run docker:build",
+    "docker:build:app": "docker compose build pad",
+    "docker:up": "bash scripts/docker-up.sh",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f pad"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",
@@ -42,5 +49,6 @@
     "concurrently": "^9.2.1",
     "playwright-core": "^1.65.2",
     "vite": "^7.1.9"
-  }
+  },
+  "license": "MIT"
 }

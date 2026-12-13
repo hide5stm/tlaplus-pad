@@ -1,0 +1,38 @@
+services:
+  pad:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+    image: tlaplus-pad-app:0.2.1
+    container_name: tlaplus-pad
+    ports:
+      # Local-only by default. Use an SSH tunnel or Tailscale for remote access.
+      - "127.0.0.1:8787:8787"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      PAD_RUNTIME_DIR: /app/runtime
+      PAD_JAR_PATH: /app/tools/tla2tools.jar
+      TLA_HOST_RUNTIME_DIR: ${PAD_HOST_RUNTIME_DIR}
+      TLA_HOST_JAR: ${PAD_HOST_JAR}
+      TLA_IMAGE: ${TLA_IMAGE:-tlaplus-pad-jre:17}
+      TLC_MAX_DISK_MB: ${TLC_MAX_DISK_MB:-512}
+      PAD_ALLOWED_HOSTS: ${PAD_ALLOWED_HOSTS:-127.0.0.1,localhost}
+    volumes:
+      - ./runtime:/app/runtime
+      - ./tools:/app/tools:ro
+      # Required to start per-run TLC sandbox containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-0}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

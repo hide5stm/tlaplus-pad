@@ -5,3 +5,23 @@ runtime-*.log
 *.log
 web/test/results.json
 .DS_Store
+
+# Third-party binary (fetch with scripts/fetch-tla2tools.sh)
+/tools/*.jar
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local specs / workspaces
+/workspaces/
+/local-specs/
+
+# IDE
+.idea/
+.vscode/

@@ -1,0 +1,58 @@
+# Third-party notices
+
+TLA+ Pad itself is licensed under the MIT License (see `LICENSE`).
+The following third-party components are used by TLA+ Pad. This repository
+does not bundle the TLA+ Tools jar; it is downloaded from the official release
+by `scripts/fetch-tla2tools.sh`.
+
+## TLA+ Tools (tla2tools.jar)
+
+- Component: TLA+ Tools 2.0 (release v1.8.0)
+- Copyright: HP Corporation, Microsoft Corporation, Linux Foundation
+- License: MIT (`licenses/tla2tools-MIT.txt`)
+- Source: https://github.com/tlaplus/tlaplus
+- Distribution: https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0
+- SHA-256: `60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f`
+- Use: downloaded at setup time, mounted read-only into the TLC sandbox
+
+TLA+ Pad is an independent project and is not affiliated with or endorsed by
+the TLA+ Foundation or the official TLA+ Tools project.
+
+## Graphviz (via @viz-js/viz)
+
+- Component: Graphviz (WebAssembly build distributed by @viz-js/viz)
+- License: Eclipse Public License 1.0 (`licenses/EPL-1.0.txt`)
+- Graphviz source: https://gitlab.com/graphviz/graphviz
+- Viz.js wrapper: https://github.com/mdaines/viz-js (MIT)
+- Use: renders TLC DOT state graphs in the browser
+
+`@viz-js/viz` and Graphviz are dependencies of the frontend. Graphviz itself is
+not modified. Build output (`web/dist`) is not committed to this repository.
+
+## TLA+ grammar and parser
+
+| Component | License | Source |
+|---|---|---|
+| tree-sitter-tlaplus | MIT | https://github.com/tlaplus-community/tree-sitter-tlaplus |
+| @lumis-sh/wasm-tlaplus | MIT | https://www.npmjs.com/package/@lumis-sh/wasm-tlaplus |
+| web-tree-sitter | MIT | https://github.com/tree-sitter/tree-sitter |
+
+## Docker base images
+
+| Image | License / notes |
+|---|---|
+| `eclipse-temurin:17-jre-alpine` | Eclipse Temurin binaries (GPLv2 with Classpath Exception), Alpine Linux |
+| `node:22-alpine` | Node.js (MIT) and Alpine Linux |
+
+The images are pulled from their official registries when building/running.
+
+## npm dependencies
+
+See `THIRD_PARTY_NPM.md` for the generated list of npm packages, versions and
+license identifiers. Full license texts are shipped inside each npm package.
+
+## Emacs key bindings
+
+The Emacs key bindings are an independent implementation using CodeMirror 6
+public APIs. No GNU Emacs source code is included. See
+`packages/emacs-codemirror/LICENSE`.

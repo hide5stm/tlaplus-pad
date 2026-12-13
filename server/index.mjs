@@ -8,6 +8,7 @@ import { parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './pa
 import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
 import { parseJsonTrace } from './trace-json.mjs';
 import { readVersions } from './version.mjs';
+import { createLimiter } from './limiter.js';
 import { mapCoverageText } from './line-map.js';
 import { evaluateExpression } from './eval.mjs';
 import {
@@ -17,13 +18,26 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
-const MAX_ACTIVE = 3;
 
 const app = express();
 app.disable('x-powered-by');
+
+// Basic DNS-rebinding mitigation. Set PAD_ALLOWED_HOSTS to a comma-separated
+// list (e.g. "127.0.0.1,localhost,pad.local") when exposing Pad on a LAN.
+const allowedHosts = new Set(
+  (process.env.PAD_ALLOWED_HOSTS || '127.0.0.1,localhost,[::1]')
+    .split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
+);
+app.use((req, res, next) => {
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  if (!allowedHosts.has(host)) {
+    return res.status(403).json({ ok: false, error: 'Host not allowed' });
+  }
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
 
-const active = new Set();
+const limiter = createLimiter(3, 10);
 const VERSIONS = await readVersions();
 
 app.get('/api/health', async (_req, res) => {
@@ -42,6 +56,7 @@ app.get('/api/health', async (_req, res) => {
     versions: VERSIONS,
     node: process.version,
     docker,
+    limiter: { active: limiter.active, queued: limiter.queued, maxActive: limiter.maxActive },
   });
 });
 
@@ -56,8 +71,15 @@ app.post('/api/translate', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  const dir = await makeRunDir();
+  let release;
   try {
+    release = await limiter.acquire();
+  } catch {
+    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
+  }
+  let dir;
+  try {
+    dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
     const { translations, diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
     res.json({
@@ -71,7 +93,8 @@ app.post('/api/translate', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    await removeRunDir(dir);
+    if (dir) await removeRunDir(dir);
+    release();
   }
 });
 
@@ -86,8 +109,15 @@ app.post('/api/lint', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  const dir = await makeRunDir();
+  let release;
   try {
+    release = await limiter.acquire();
+  } catch {
+    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
+  }
+  let dir;
+  try {
+    dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
 
     const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
@@ -117,7 +147,8 @@ app.post('/api/lint', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    await removeRunDir(dir);
+    if (dir) await removeRunDir(dir);
+    release();
   }
 });
 
@@ -136,8 +167,15 @@ app.post('/api/eval', async (req, res) => {
   if (!expression || expression.length > 10_000) {
     return res.status(400).json({ ok: false, error: '評価する式を指定してください' });
   }
-  const dir = await makeRunDir();
+  let release;
   try {
+    release = await limiter.acquire();
+  } catch {
+    return res.status(429).json({ ok: false, error: 'サーバーが混み合っています。しばらく待ってください。' });
+  }
+  let dir;
+  try {
+    dir = await makeRunDir();
     await writeTlaFiles(dir, ws.files);
     const { diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
     if (diagnostics.length > 0) {
@@ -157,7 +195,8 @@ app.post('/api/eval', async (req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
-    await removeRunDir(dir);
+    if (dir) await removeRunDir(dir);
+    release();
   }
 });
 
@@ -172,13 +211,14 @@ app.post('/api/verify', async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: String(err?.message || err) });
   }
-  if (active.size >= MAX_ACTIVE) {
+  let release;
+  try {
+    release = await limiter.acquire();
+  } catch {
     return res.status(429).json({ ok: false, error: '同時実行数が上限に達しています。しばらく待ってください。' });
   }
 
   const options = normalizeOptions(req.body?.options);
-  const jobId = Math.random().toString(36).slice(2);
-  active.add(jobId);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -263,11 +303,16 @@ app.post('/api/verify', async (req, res) => {
     const summary = parseTlcResult(output);
     if (result.timedOut) summary.error = `タイムアウト (${options.timeoutSec}秒) のため TLC を停止しました`;
     else if (result.overflow) summary.error = '出力が上限を超えたため TLC を停止しました';
+    else if (result.diskExceeded) summary.error = 'ディスク使用量が上限を超えたため TLC を停止しました';
 
     let traceData = null;
     if (options.mode !== 'simulate') {
       try {
-        traceData = parseJsonTrace(await fs.readFile(path.join(dir, traceName), 'utf8'));
+        const tracePath = path.join(dir, traceName);
+        const traceStat = await fs.stat(tracePath);
+        if (traceStat.size <= 5_000_000) {
+          traceData = parseJsonTrace(await fs.readFile(tracePath, 'utf8'));
+        }
       } catch {
         traceData = null;
       }
@@ -277,10 +322,13 @@ app.post('/api/verify', async (req, res) => {
     let graphError = '';
     if (options.dumpGraph && options.mode === 'bfs') {
       try {
-        graph = await fs.readFile(path.join(dir, 'graph.dot'), 'utf8');
-        if (graph.length > 2_000_000) {
+        const graphPath = path.join(dir, 'graph.dot');
+        const graphStat = await fs.stat(graphPath);
+        if (graphStat.size > 2_000_000) {
           graph = '';
           graphError = '状態グラフが大きすぎるため省略しました';
+        } else {
+          graph = await fs.readFile(graphPath, 'utf8');
         }
       } catch {
         graphError = '状態グラフが生成されませんでした';
@@ -314,8 +362,8 @@ app.post('/api/verify', async (req, res) => {
       error: describeError(err), diagnostics: [], trace: [],
     });
   } finally {
-    active.delete(jobId);
     if (dir) await removeRunDir(dir);
+    release();
     if (!res.writableEnded) res.end();
   }
 });
@@ -350,6 +398,18 @@ if (!sandbox.ok) {
 } else {
   console.log(`[sandbox] docker image ${sandbox.image} (${sandbox.id})`);
 }
+
+const shutdown = async (signal) => {
+  console.log(`[shutdown] ${signal}: stopping sandbox containers...`);
+  try {
+    await cleanupOrphans();
+  } catch {
+    // ignore
+  }
+  process.exit(0);
+};
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 app.listen(PORT, HOST, () => {
   console.log(`TLA+ Pad API listening on http://${HOST}:${PORT}`);

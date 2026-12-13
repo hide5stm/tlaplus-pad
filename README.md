@@ -32,7 +32,12 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ```
 .
 ├── docker/Dockerfile       # TLC 実行用 JRE イメージ
-├── tools/tla2tools.jar     # TLA+ v1.8.0（コンテナに読み取り専用マウント）
+├── docker/app.Dockerfile   # Pad 本体（Node API + ビルド済みフロント）
+├── docker-compose.yml      # Pad + TLC サンドボックスの構成
+├── scripts/
+│   ├── fetch-tla2tools.sh  # 公式 JAR の取得 + SHA-256 検証
+│   └── docker-up.sh        # セットアップ + compose 起動
+├── tools/                  # JAR は Git 管理外（fetch スクリプトで取得）
 ├── bin/tla                 # CLI ラッパー（Docker 経由）
 ├── specs/                  # サンプル仕様
 ├── packages/
@@ -60,9 +65,12 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 ```bash
 npm install
+npm run tools:fetch      # 公式 tla2tools.jar を取得（SHA-256 検証）
 npm run docker:build     # tlaplus-pad-jre:17 イメージを作成
 npm run dev
 ```
+
+`tla2tools.jar` はリポジトリに含まれません。`npm run setup` で JAR 取得と Docker イメージ作成をまとめて実行できます。
 
 - UI: http://127.0.0.1:5173/
 - API: http://127.0.0.1:8787/
@@ -77,6 +85,32 @@ npm run server
 
 Docker イメージが無い場合、API のヘルスチェックが失敗し、UI に「API 未接続」と表示されます。`npm run docker:build` を実行してください。
 
+## Pad 本体を Docker で起動
+
+API サーバーとフロントエンドもコンテナで動かせます。
+
+```bash
+npm run docker:up
+# http://127.0.0.1:8787/
+```
+
+`scripts/docker-up.sh` が以下を行います。
+
+- 公式 `tla2tools.jar` の取得とハッシュ検証
+- TLC 用 `tlaplus-pad-jre:17` イメージのビルド
+- `.env` にホスト側の `runtime/` と JAR のパス、Docker socket の GID を設定
+- `docker compose up --build -d`
+
+構成:
+
+- `pad` コンテナ: Node API + ビルド済みフロント。`127.0.0.1:8787` のみ公開
+- TLC コンテナ: Pad から Docker socket 経由で 1 実行ごとに起動
+- `./runtime` と `./tools` を共有し、TLC コンテナにはホスト側パスを渡す
+
+`PAD_ALLOWED_HOSTS` を変更すると、LAN 内のホスト名でもアクセスできます（既定は `127.0.0.1,localhost`）。
+
+**注意:** `pad` コンテナは Docker socket をマウントするため、ホストの Docker を操作できる権限を持ちます。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
+
 ## Docker サンドボックス
 
 `server/docker.mjs` がすべての JVM 実行を次の条件で起動します。
@@ -89,7 +123,8 @@ Docker イメージが無い場合、API のヘルスチェックが失敗し、
 - `--cap-drop ALL` / `--security-opt no-new-privileges`
 - `--memory` / `--memory-swap` / `--cpus` / `--pids-limit`
 - タイムアウト時は `docker kill` + `docker rm -f` で確実に停止
-- サーバ起動時に `label=tlaplus-pad=1` の残存コンテナを掃除
+- サーバ起動時・終了時に `label=tlaplus-pad=1` の残存コンテナを掃除
+- 実行ディレクトリのディスク使用量を監視し、上限超過で停止（既定 512MB）
 
 ホストのシステム Java は一切使用しません。
 
@@ -194,7 +229,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.1.0` を常時表示
+- ヘッダーのタイトル横に `v0.2.1` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
 
@@ -248,3 +283,28 @@ Docker イメージのビルドが必要です。Playwright + システム Chrom
 - 実行履歴はブラウザの IndexedDB に最大 20 件保存されます。
 - cfg フォーム編集ではコメントや未知の行は保持されません。詳細設定はテキスト編集を使用してください。
 - 複数モジュールで `EXTENDS` を使う場合、ファイル名と `MODULE` 名を一致させてください（インポート・リネーム時に自動調整）。
+
+## ライセンス
+
+TLA+ Pad の自作コードは **MIT License**（`LICENSE`）です。
+
+第三者コンポーネントの一覧とライセンスは `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NPM.md` を参照してください。
+
+- TLA+ Tools（MIT）はリポジトリに同梱せず、`scripts/fetch-tla2tools.sh` で公式リリースから取得します。
+- Graphviz（EPL-1.0）は `@viz-js/viz` 経由で利用しています。
+- `packages/emacs-codemirror/` は独立した MIT ライセンスのパッケージです。
+
+## 免責・非公式性
+
+TLA+ Pad は TLA+ / PlusCal を扱う独立した非公式プロジェクトです。
+TLA+ Foundation、TLA+ Tools プロジェクト、Microsoft、Linux Foundation とは提携・承認関係がありません。
+
+TLA+ および TLA+ Tools の名称・著作権はそれぞれの権利者に帰属します。
+
+## セキュリティと利用範囲
+
+- **ローカル・単一ユーザー向け**です。インターネット上の一般向けサービスとして公開しないでください。
+- API サーバーには認証機構がありません。既定では `127.0.0.1` にのみバインドされます。
+- 知人と共有する場合は、SSH トンネルや Tailscale など、信頼できる経路を使用してください。
+- Docker socket をマウントする構成では、Pad コンテナがホストの Docker を操作できます。信頼できる環境でのみ実行してください。
+- セキュリティ上の問題は GitHub の Security Advisories から報告してください（`SECURITY.md`）。

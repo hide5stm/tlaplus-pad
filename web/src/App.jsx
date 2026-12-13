@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { forceLinting } from '@codemirror/lint';
-import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate';
+import { zipSync, strToU8, strFromU8, Unzip, UnzipInflate } from 'fflate';
 import { createEditor, setDoc, goToOffset } from './editor.js';
 import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.0';
+  const studioVersion = versions?.studio || '0.2.1';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -999,24 +999,22 @@ export default function App() {
     for (const file of list) {
       if (limitHit) break;
       if (file.name.toLowerCase().endsWith('.zip')) {
-        let entries;
-        try {
-          entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
-        } catch {
-          setAlert(`ZIP を読み込めません: ${file.name}`);
+        if (file.size > 10_000_000) {
+          setAlert(`ZIP が大きすぎます（上限 10MB）: ${file.name}`);
           continue;
         }
-        let total = 0;
-        for (const [path, data] of Object.entries(entries)) {
-          const base = path.split('/').pop();
-          if (!base || base.startsWith('.') || !/\.(tla|cfg)$/i.test(base)) { skipped++; continue; }
-          if (data.length > 1_000_000) { skipped++; continue; }
-          total += data.length;
-          if (total > 5_000_000) { setAlert('ZIP 内のファイルサイズが大きすぎます'); break; }
-          const content = strFromU8(data);
-          const name = base.toLowerCase().endsWith('.cfg')
-            ? safeFileName(base)
-            : safeFileName(`${moduleNameOf(content) || base.replace(/\.tla$/i, '')}.tla`);
+        let found;
+        try {
+          found = await readZipEntries(file);
+        } catch (err) {
+          setAlert(`ZIP を読み込めません: ${file.name} (${err.message})`);
+          continue;
+        }
+        for (const entry of found) {
+          const content = entry.content;
+          const name = entry.name.toLowerCase().endsWith('.cfg')
+            ? safeFileName(entry.name)
+            : safeFileName(`${moduleNameOf(content) || entry.name.replace(/\.tla$/i, '')}.tla`);
           if (!addIncoming(name, content)) break;
         }
         continue;
@@ -2059,7 +2057,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.1.0';
+  const studio = v?.studio || '0.2.1';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2213,6 +2211,73 @@ function Stat({ label, value }) {
       <span className="stat-label">{label}</span>
     </div>
   );
+}
+
+async function readZipEntries(file) {
+  const MAX_FILES = 100;
+  const MAX_TOTAL = 5_000_000;
+  const MAX_FILE = 1_000_000;
+  const entries = [];
+  let total = 0;
+  let aborted = false;
+
+  return new Promise((resolve, reject) => {
+    const unzipper = new Unzip();
+    unzipper.register(UnzipInflate);
+
+    unzipper.onfile = (entry) => {
+      const base = entry.name.split('/').pop();
+      const skip = !base || base.startsWith('.') || !/\.(tla|cfg)$/i.test(base);
+      if (skip || entries.length >= MAX_FILES || entry.size > MAX_FILE) {
+        entry.ondata = () => {};
+        entry.start();
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      entry.ondata = (err, chunk, final) => {
+        if (aborted) return;
+        if (err) {
+          aborted = true;
+          reject(err);
+          return;
+        }
+        size += chunk.length;
+        total += chunk.length;
+        if (size > MAX_FILE || total > MAX_TOTAL) {
+          aborted = true;
+          reject(new Error('展開後のサイズが上限を超えました'));
+          return;
+        }
+        chunks.push(chunk);
+        if (final) {
+          const merged = new Uint8Array(size);
+          let offset = 0;
+          for (const part of chunks) {
+            merged.set(part, offset);
+            offset += part.length;
+          }
+          entries.push({ name: base, content: strFromU8(merged) });
+        }
+      };
+      entry.start();
+    };
+
+    (async () => {
+      const reader = file.stream().getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (aborted) { await reader.cancel(); return; }
+        unzipper.push(value, false);
+      }
+      unzipper.push(new Uint8Array(0), true);
+      if (!aborted) resolve(entries);
+    })().catch((err) => {
+      aborted = true;
+      reject(err);
+    });
+  });
 }
 
 function offsetToLineCol(text, offset) {

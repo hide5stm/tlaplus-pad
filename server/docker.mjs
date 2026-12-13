@@ -1,9 +1,12 @@
 import { spawn, execFile } from 'node:child_process';
-import { JAR } from './java.mjs';
+import path from 'node:path';
+import { JAR, RUNTIME_DIR } from './java.mjs';
 
 export const IMAGE = process.env.TLA_IMAGE || 'tlaplus-pad-jre:17';
 const CONTAINER_JAR = '/opt/tla2tools.jar';
 const CONTAINER_WORK = '/work';
+const HOST_RUNTIME_DIR = path.resolve(process.env.TLA_HOST_RUNTIME_DIR || RUNTIME_DIR);
+const HOST_JAR = path.resolve(process.env.TLA_HOST_JAR || JAR);
 
 function execDocker(args, timeout = 5000) {
   return new Promise((resolve) => {
@@ -70,6 +73,7 @@ export function runJvm(mainClass, args, opts = {}) {
   const gid = typeof process.getgid === 'function' ? process.getgid() : null;
   const containerMemory = Math.max(384, Math.min(8192, memoryMb + 384));
   const cpus = Math.max(1, Math.min(workers || 2, 8));
+  const maxDiskMb = Number(process.env.TLC_MAX_DISK_MB || 512);
 
   const dockerArgs = [
     'run', '--rm', '--name', name,
@@ -85,10 +89,11 @@ export function runJvm(mainClass, args, opts = {}) {
     '--pids-limit', '256',
     '--ulimit', 'core=0',
     '--ulimit', 'nofile=2048',
+    '--ulimit', `fsize=${Math.max(64, maxDiskMb) * 1024 * 1024}`,
     '--stop-timeout', '1',
     ...(uid !== null ? ['--user', `${uid}:${gid ?? uid}`] : []),
-    '-v', `${runDir}:${CONTAINER_WORK}:rw`,
-    '-v', `${JAR}:${CONTAINER_JAR}:ro`,
+    '-v', `${path.join(HOST_RUNTIME_DIR, path.basename(runDir))}:${CONTAINER_WORK}:rw`,
+    '-v', `${HOST_JAR}:${CONTAINER_JAR}:ro`,
     '-w', CONTAINER_WORK,
     '--pull=never',
     IMAGE,
@@ -112,6 +117,21 @@ export function runJvm(mainClass, args, opts = {}) {
     let timedOut = false;
     let overflow = false;
     let settled = false;
+
+    let diskExceeded = false;
+    let diskTimer = null;
+    if (maxDiskMb > 0) {
+      diskTimer = setInterval(() => {
+        execFile('du', ['-sm', runDir], (err, stdout) => {
+          if (err || diskExceeded) return;
+          const mb = Number.parseInt(stdout, 10);
+          if (Number.isFinite(mb) && mb > maxDiskMb) {
+            diskExceeded = true;
+            killContainer();
+          }
+        });
+      }, 3000);
+    }
 
     const buffers = { stdout: '', stderr: '' };
     const emitLines = (stream, text) => {
@@ -151,6 +171,7 @@ export function runJvm(mainClass, args, opts = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (diskTimer) clearInterval(diskTimer);
       if (onLine) {
         for (const stream of ['stdout', 'stderr']) {
           const rest = buffers[stream];
@@ -166,6 +187,7 @@ export function runJvm(mainClass, args, opts = {}) {
         stderr: stderr + extraError,
         timedOut,
         overflow,
+        diskExceeded,
       });
     };
 

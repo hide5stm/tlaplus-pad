@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run tools:fetch
+      - run: docker build -t tlaplus-pad-jre:17 docker
+      - run: npm run dev > /tmp/pad-dev.log 2>&1 &
+      - run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/api/health && break
+            sleep 2
+          done
+      - run: npm run test:e2e
+      - if: failure()
+        run: cat /tmp/pad-dev.log

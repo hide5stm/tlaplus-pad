@@ -6,6 +6,11 @@ JAR="$ROOT/tools/tla2tools.jar"
 IMAGE="${TLA_IMAGE:-tlaplus-pad-jre:17}"
 WORKDIR="$(pwd)"
 
+if [[ ! -f "$JAR" ]]; then
+  echo "tla2tools.jar がありません。先に npm run tools:fetch を実行してください。" >&2
+  exit 1
+fi
+
 usage() {
   echo "usage: $(basename "$0") <command> [args...]"
   echo "commands: pcal | sany | tlc | version"

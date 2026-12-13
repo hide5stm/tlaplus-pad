@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(SERVER_DIR, '..');
-export const JAR = path.join(ROOT, 'tools', 'tla2tools.jar');
-export const RUNTIME_DIR = path.join(ROOT, 'runtime');
+export const JAR = path.resolve(process.env.PAD_JAR_PATH || path.join(ROOT, 'tools', 'tla2tools.jar'));
+export const RUNTIME_DIR = path.resolve(process.env.PAD_RUNTIME_DIR || path.join(ROOT, 'runtime'));
 
 
 export async function ensureRuntime() {
