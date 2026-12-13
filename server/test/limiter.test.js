@@ -35,6 +35,12 @@ test('queued requests can be aborted', async () => {
   release();
 });
 
+test('run releases the slot when the job throws', async () => {
+  const limiter = createLimiter(1, 1);
+  await assert.rejects(limiter.run(async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(limiter.active, 0);
+});
+
 test('queued requests time out', async () => {
   const limiter = createLimiter(1, 2, { queueTimeoutMs: 20 });
   const release = await limiter.acquire();

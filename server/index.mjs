@@ -150,6 +150,7 @@ app.post('/api/lint', async (req, res) => {
     const ok = sany.code === 0
       && !sany.timedOut
       && !sany.overflow
+      && !sany.aborted
       && diagnostics.every((d) => d.severity !== 'error');
     res.json({
       ok,

@@ -12,6 +12,7 @@ SHA256="${TLA2TOOLS_SHA256:-60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b
 URL="https://github.com/tlaplus/tlaplus/releases/download/${VERSION}/tla2tools.jar"
 
 if [[ -f tla2tools.jar ]] && printf '%s  %s\n' "$SHA256" tla2tools.jar | sha256sum -c --status; then
+  chmod 0644 tla2tools.jar
   echo "tla2tools.jar is already present and verified (${VERSION})"
   exit 0
 fi

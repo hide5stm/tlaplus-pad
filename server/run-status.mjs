@@ -7,5 +7,6 @@ export function runSucceeded(result, summary) {
     && result?.code === 0
     && !result?.timedOut
     && !result?.overflow
-    && !result?.diskExceeded;
+    && !result?.diskExceeded
+    && !result?.aborted;
 }

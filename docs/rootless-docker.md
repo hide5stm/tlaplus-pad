@@ -55,12 +55,19 @@ The script updates only the mode-specific keys in `.env`
 (`PAD_UID`, `PAD_GID`, `DOCKER_SOCKET_PATH`) and preserves other settings.
 
 ```bash
+# stop the current stack first
+npm run docker:down
+unset DOCKER_HOST
+unset DOCKER_CONTEXT
+
 # rootful
 docker context use default
+docker info --format '{{json .SecurityOptions}}'
 npm run docker:up
 
 # rootless
 docker context use rootless
+docker info --format '{{json .SecurityOptions}}'
 npm run docker:up
 ```
 

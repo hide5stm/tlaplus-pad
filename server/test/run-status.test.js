@@ -26,5 +26,6 @@ test('runSucceeded requires a normal container exit', () => {
   assert.equal(runSucceeded({ code: 0, timedOut: true }, summary), false);
   assert.equal(runSucceeded({ code: 0, overflow: true }, summary), false);
   assert.equal(runSucceeded({ code: 0, diskExceeded: true }, summary), false);
+  assert.equal(runSucceeded({ code: 0, aborted: true }, summary), false);
   assert.equal(runSucceeded({ code: 0 }, { ok: false }), false);
 });

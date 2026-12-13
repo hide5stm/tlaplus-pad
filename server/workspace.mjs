@@ -75,7 +75,7 @@ export async function translateAll(dir, files, tlaNames, { signal = null } = {})
       const diags = parsePcalDiagnostics(output).map((d) => ({ ...d, file: name }));
       if (diags.length > 0) {
         diagnostics.push(...diags);
-      } else if (result.code !== 0 || result.timedOut || result.overflow || result.diskExceeded) {
+      } else if (result.code !== 0 || result.timedOut || result.overflow || result.diskExceeded || result.aborted) {
         diagnostics.push({
           source: 'pcal', severity: 'error', file: name, line: 1, col: 1,
           message: result.timedOut ? 'PlusCal 変換がタイムアウトしました' : 'PlusCal 変換が異常終了しました',

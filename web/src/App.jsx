@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.4';
+  const studioVersion = versions?.studio || '0.2.5';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -2057,7 +2057,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.4';
+  const studio = v?.studio || '0.2.5';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2068,6 +2068,7 @@ function AboutModal({ info, health, onClose }) {
     ['Docker image', docker?.image || '—'],
     ['Docker image ID', docker?.id || '—'],
     ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
+    ['Cgroup', docker?.cgroup ? `v${docker.cgroup.version} / ${docker.cgroup.driver}` : '—'],
     ['Server Node.js', info?.node || '—'],
     ['API', window.location.origin + '/api'],
   ];
@@ -2159,6 +2160,21 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
         {result.error && <span className="rc-error">{result.error}</span>}
       </div>
       {result.stage && <div className="rc-stage">stage: {result.stage}</div>}
+      {result.options && (
+        <div className="rc-options">
+          <span className={`mode-badge ${result.options.mode}`}>
+            {result.options.mode === 'simulate' ? 'Simulation' : result.options.mode === 'dfs' ? 'DFS' : 'BFS'}
+          </span>
+          <span>workers {result.options.workers}</span>
+          {result.options.mode === 'simulate' && (
+            <span>depth {result.options.depth} · {result.options.simulations} traces</span>
+          )}
+          {result.options.mode === 'dfs' && <span>dfid {result.options.dfidDepth}</span>}
+          <span>{result.options.checkDeadlock ? 'deadlock check' : 'no deadlock check'}</span>
+          {result.options.coverageMin > 0 && <span>coverage {result.options.coverageMin}m</span>}
+          {result.options.dumpGraph && <span>graph</span>}
+        </div>
+      )}
       <div className="stats">
         <Stat label="生成状態" value={stats.generated} />
         <Stat label="到達状態" value={stats.distinct} />

@@ -16,11 +16,23 @@ usage() {
   echo "commands: pcal | sany | tlc | version"
 }
 
+SECURITY_OPTIONS="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
+if [[ -z "$SECURITY_OPTIONS" ]]; then
+  echo "Docker に接続できません。" >&2
+  exit 1
+fi
+
+USER_ARGS=(--user "$(id -u):$(id -g)")
+if [[ "$SECURITY_OPTIONS" == *"name=rootless"* ]]; then
+  # Rootless Docker maps container root to the host user.
+  USER_ARGS=()
+fi
+
 run_in_docker() {
   docker run --rm --name "tlaplus-cli-$$" \
     --network none --read-only --tmpfs /tmp:rw,size=128m \
     --cap-drop ALL --security-opt no-new-privileges \
-    --user "$(id -u):$(id -g)" \
+    "${USER_ARGS[@]}" \
     -v "$WORKDIR:/work:rw" \
     -v "$JAR:/opt/tla2tools.jar:ro" \
     -w /work --pull=never \

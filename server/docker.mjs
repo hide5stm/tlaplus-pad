@@ -8,12 +8,29 @@ const CONTAINER_WORK = '/work';
 const HOST_RUNTIME_DIR = path.resolve(process.env.TLA_HOST_RUNTIME_DIR || RUNTIME_DIR);
 const HOST_JAR = path.resolve(process.env.TLA_HOST_JAR || JAR);
 
-let rootlessCache = null;
+let modeCache = null;
+
+export async function getDockerMode() {
+  if (modeCache !== null) return modeCache;
+  const security = await execDocker(['info', '--format', '{{json .SecurityOptions}}']);
+  if (security.error) {
+    throw new Error(`Docker モードを判定できません: ${security.stderr.trim() || 'docker info failed'}`);
+  }
+  const cgroupInfo = await execDocker(['info', '--format', '{{.CgroupVersion}}|{{.CgroupDriver}}']);
+  let cgroup = null;
+  if (!cgroupInfo.error) {
+    const [version, driver] = cgroupInfo.stdout.trim().split('|');
+    if (version && driver) cgroup = { version, driver };
+  }
+  modeCache = {
+    rootless: /name=rootless/.test(security.stdout || ''),
+    cgroup,
+  };
+  return modeCache;
+}
+
 export async function isRootlessDocker() {
-  if (rootlessCache !== null) return rootlessCache;
-  const result = await execDocker(['info', '--format', '{{json .SecurityOptions}}']);
-  rootlessCache = /name=rootless/.test(result.stdout || '');
-  return rootlessCache;
+  return (await getDockerMode()).rootless;
 }
 
 function execDocker(args, timeout = 5000) {
@@ -34,13 +51,25 @@ export async function dockerStatus() {
       error: result.stderr.trim() || 'Docker イメージが見つかりません',
     };
   }
-  const rootless = await isRootlessDocker();
+  let mode;
+  try {
+    mode = await getDockerMode();
+  } catch (err) {
+    return {
+      ok: false,
+      engine: 'docker',
+      image: IMAGE,
+      error: String(err?.message || err),
+    };
+  }
+  const rootless = mode.rootless;
   return {
     ok: true,
     engine: 'docker',
     image: IMAGE,
     id: result.stdout.trim().slice(0, 19),
     rootless,
+    cgroup: mode.cgroup,
     isolation: rootless
       ? 'network=none, read-only rootfs, cap-drop ALL, rootless Docker'
       : 'network=none, read-only rootfs, cap-drop ALL, unprivileged user',
@@ -191,7 +220,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     child.stdout.on('data', (c) => feed('stdout', c));
     child.stderr.on('data', (c) => feed('stderr', c));
 
-    const finish = (code, exitSignal, extraError = '') => {
+    const finish = async (code, exitSignal, extraError = '') => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -204,7 +233,7 @@ export async function runJvm(mainClass, args, opts = {}) {
           buffers[stream] = '';
         }
       }
-      execDocker(['rm', '-f', name]);
+      await execDocker(['rm', '-f', name]);
       resolve({
         code,
         signal: exitSignal,
@@ -217,7 +246,7 @@ export async function runJvm(mainClass, args, opts = {}) {
       });
     };
 
-    child.on('error', (err) => finish(-1, null, `\n${err.message}`));
-    child.on('close', (code, exitSignal) => finish(code, exitSignal));
+    child.on('error', (err) => { void finish(-1, null, `\n${err.message}`); });
+    child.on('close', (code, exitSignal) => { void finish(code, exitSignal); });
   });
 }

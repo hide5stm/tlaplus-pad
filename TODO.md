@@ -4,41 +4,44 @@
 
 - [x] Graphviz を 16.1.3 / EPL-2.0 として記載
 - [x] Expat 2.11.0 と Emscripten SDK を notices に追加
-- [x] `licenses/EPL-2.0.txt` に更新
 - [x] TLC / SANY / pcal / 式評価の異常終了を成功扱いしない
 - [x] Docker コンテナをホスト UID/GID で実行
-- [x] `.env` を上書きしない
-- [x] Node.js 要件を 22.12+ に修正
-- [x] IPv6 Host ヘッダー対応
+- [x] `.env` を上書きしない / Node.js 22.12+ / IPv6 Host
 - [x] ZIP の対象外エントリを展開せずスキップ
-- [x] GitHub Actions を commit SHA で固定
-- [x] Docker Compose 構成の CI 検証
+- [x] GitHub Actions を commit SHA で固定 / Compose CI
 
 ## v0.2.3（対応済み）
 
-- [x] #9 Docker socket を socket-proxy 経由に変更（Pad コンテナは直接マウントしない）
-- [x] #10 待機ジョブのキャンセル・キュー待機タイムアウト・Semaphore 解放の堅牢化
-- [x] #11 ZIP 展開を Web Worker に移動
-- [x] #12 Docker イメージに npm ライセンス全文を含める
-- [x] #13 異なる UID/GID での Compose スモークテスト（CI マトリクス）
-- [x] #14 CodeQL と SBOM 自動添付ワークフロー
-- [x] バージョン 0.2.3 / タグ / Release
-
-Issues #9〜#14 は v0.2.3 でクローズ済みです。
+- [x] socket-proxy 経由の Docker API 制限
+- [x] 待機ジョブのキャンセル / キュー待機タイムアウト / Semaphore 解放
+- [x] ZIP 展開の Web Worker 化
+- [x] イメージへの npm ライセンス全文同梱
+- [x] UID/GID 1001・1234 の CI マトリクス
+- [x] CodeQL / SBOM 自動添付
 
 ## v0.2.4（対応済み）
 
-- [x] Rootless Docker 対応（ソケット検出・UID/GID 0・専用 compose 設定）
-- [x] `docs/rootless-docker.md` と切替手順を追加
-- [x] rootless 環境で compose スモーク / E2E 65 項目を確認
+- [x] Rootless Docker 対応
+- [x] `docs/rootless-docker.md` と切替手順
+- [x] rootless 環境で E2E 65 項目成功
 
-## Backlog
+## v0.2.5（対応済み）
 
-- Rootless Docker を CI で自動検証（GitHub-hosted runner 向け）
-- Docker socket を完全に排除する構成（dedicated runner / socket-free mode）
-- Docker イメージの一般配布（GHCR/Docker Hub）と OCI ラベル・SBOM の整備
-- 大規模仕様向けの TLC ディスク quota / 専用ボリューム運用
-- 定期的な Dependabot minor/patch 更新の取り込み
-- 追加の E2E: 大規模 ZIP、ネットワーク遮断、タイムアウト中断
+- [x] R-01 Docker health/About に cgroup v2 / driver を表示
+- [x] R-02 rootful/rootless 切替手順を `docs/rootless-docker.md` に追記
+- [x] R-03 Docker モード検出失敗をキャッシュせずエラー化
+- [x] R-04 CLI (`bin/tla`) の rootless 対応
+- [x] NEW-01 BFS / Simulation / DFS を結果カードに明示
+- [x] NEW-02 abort を失敗扱いに追加（TLC / SANY / pcal / 式評価）
+- [x] NEW-03 既存 JAR のパーミッションも 0644 に修正
+- [x] BUG-06 Semaphore の例外時解放テスト
+- [x] BUG-07 コンテナ削除完了を待ってから結果を返す
+- [x] バージョン 0.2.5 / タグ / Release
 
-過去の Issue 履歴は GitHub の Issues（#9–#14）を参照してください。
+## Backlog（GitHub Issues）
+
+- [#15 Verification result semantics and trace analysis](https://github.com/hide5stm/tlaplus-pad/issues/15)
+- [#16 Large TLA+ specifications and resource governance](https://github.com/hide5stm/tlaplus-pad/issues/16)
+- [#17 Reproducibility and run export/import](https://github.com/hide5stm/tlaplus-pad/issues/17)
+- [#18 Editor UX: scoped navigation, formatting, command palette](https://github.com/hide5stm/tlaplus-pad/issues/18)
+- [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)

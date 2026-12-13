@@ -25,7 +25,7 @@ export async function evaluateExpression({
   if (result.timedOut) {
     return { ok: false, error: '式の評価がタイムアウトしました', output: tail(output) };
   }
-  if (result.overflow || result.diskExceeded) {
+  if (result.overflow || result.diskExceeded || result.aborted) {
     return { ok: false, error: '式の評価が異常終了しました', output: tail(output) };
   }
   // TLC returns 255 for the -dfid/-inv evaluation mode even on success.
