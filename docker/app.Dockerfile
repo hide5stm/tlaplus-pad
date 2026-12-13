@@ -1,7 +1,7 @@
 # TLA+ Pad application image: Node API + built frontend.
 # TLC itself runs in the separate tlaplus-pad-jre:17 image via the Docker socket.
 
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
@@ -9,7 +9,7 @@ COPY web ./web
 RUN npm ci
 RUN npm run build
 
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 RUN apk add --no-cache docker-cli unzip
 LABEL org.opencontainers.image.title="TLA+ Pad"
 LABEL org.opencontainers.image.description="TLA+ Pad API and web UI"
