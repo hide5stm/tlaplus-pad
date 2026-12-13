@@ -29,12 +29,13 @@ jobs:
       - run: npm ci
       - run: npm run tools:fetch
       - run: docker build -t tlaplus-pad-jre:17 docker
-      - run: npm run dev > /tmp/pad-dev.log 2>&1 &
+      - run: nohup npm run dev > /tmp/pad-dev.log 2>&1 &
       - run: |
           for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:8787/api/health && break
             sleep 2
           done
+          curl -fsS http://127.0.0.1:5173/ > /dev/null
       - run: npm run test:e2e
       - if: failure()
         run: cat /tmp/pad-dev.log

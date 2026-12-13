@@ -4,6 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -p "$ROOT/tools"
 cd "$ROOT/tools"
 
 VERSION="${TLA2TOOLS_VERSION:-v1.8.0}"
