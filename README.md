@@ -1,4 +1,4 @@
-# TLA+ Studio
+# TLA+ Pad
 
 TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補完・Lint・TLC によるモデル検査・反例トレース探索を 1 画面で実行できます。
 **Java はホストに不要**で、TLC / SANY / pcal.trans はすべて Docker コンテナ内で実行されます。
@@ -9,18 +9,23 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 | 機能 | 内容 |
 |---|---|
-| ワークスペース | 複数の `.tla` / `.cfg` を管理。検証対象（▶）と使用する設定（✓）を切替、インポート / 個別・ZIP エクスポート、localStorage 自動保存 |
+| ワークスペース | 複数の `.tla` / `.cfg` を管理。ZIP インポート / 個別・ZIP エクスポート、未解決モジュール検出、localStorage 自動保存 |
 | コード補完 | TLA+ 記法、PlusCal C-syntax、標準モジュール演算子、ファイル内・他モジュールの識別子を補完。`Ctrl+Space` |
 | 構文ハイライト | TLA+ / PlusCal / TLC 設定ファイル（`.cfg`） |
-| Lint | tree-sitter（WASM）による即時構文検査 + SANY による意味解析。診断はファイル名付きでジャンプ可能 |
-| ナビゲーション | `F12` / Ctrl+クリックで定義へ、`Shift+F12` で参照検索。アウトライン表示 |
+| Lint | tree-sitter（WASM）の即時構文検査 + SANY。**診断位置は生成 TLA+ から元の PlusCal ラベルへ逆引き** |
+| ナビゲーション | `F12` / Ctrl+クリックで定義へ、`Shift+F12` で参照検索、`F2` でワークスペース内リネーム。アウトライン表示 |
+| エディタ | コメント切替（`Ctrl-/`）、コード折りたたみ、検索、複数ファイルごとの undo 履歴 |
 | PlusCal 変換 | C-syntax を TLA+ に一括変換し、「生成 TLA+」タブに表示 |
 | **トレースエクスプローラ** | 反例の状態を前後移動、変数差分の強調、アクションから PlusCal ラベル／TLA+ 演算子へジャンプ、生データ表示 |
 | **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize |
+| **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
+| **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
 | **モデル設定 GUI** | `.cfg` をフォームで編集（SPECIFICATION / INIT / NEXT、定数、不変条件、プロパティ、SYMMETRY、CHECK_DEADLOCK など）。テキスト編集へ切替可能 |
 | **実行履歴** | 直近 20 実行を IndexedDB に保存。結果・反例・ログ・構成を再表示、再実行、復元、JSON エクスポート |
 | **Docker サンドボックス** | ネットワーク遮断、read-only rootfs、非特権ユーザー、cap-drop ALL、メモリ / CPU / PID 制限 |
-| フォント | エディタ 15px、UI 13px、出力ログ・トレース 16px（設定で拡大しやすいサイズに統一） |
+| **Emacs キーバインド** | Ctrl-p/n/b/f/a/e、Ctrl-k → Ctrl-y の kill ring、Ctrl-v ページ送り、Ctrl-w/Alt-w、`Alt-<` / `Alt->`。オプションで無効化可能 |
+| **バージョン表示** | ヘッダーに常時表示、ロゴホバーでポップアップ、About モーダルに TLA+ Pad / TLA+ Tools / TLC / Docker の情報 |
+| フォント | エディタ 15px、UI 13px、出力ログ・トレース 16px |
 
 ## 構成
 
@@ -30,6 +35,8 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── tools/tla2tools.jar     # TLA+ v1.8.0（コンテナに読み取り専用マウント）
 ├── bin/tla                 # CLI ラッパー（Docker 経由）
 ├── specs/                  # サンプル仕様
+├── packages/
+│   └── emacs-codemirror/   # 再利用可能な Emacs キーバインド（CodeMirror 6）
 ├── server/
 │   ├── index.mjs           #   API / SSE
 │   ├── docker.mjs          #   Docker 実行・サンドボックス・コンテナ後始末
@@ -53,7 +60,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 ```bash
 npm install
-npm run docker:build     # tlaplus-studio-jre:17 イメージを作成
+npm run docker:build     # tlaplus-pad-jre:17 イメージを作成
 npm run dev
 ```
 
@@ -82,7 +89,7 @@ Docker イメージが無い場合、API のヘルスチェックが失敗し、
 - `--cap-drop ALL` / `--security-opt no-new-privileges`
 - `--memory` / `--memory-swap` / `--cpus` / `--pids-limit`
 - タイムアウト時は `docker kill` + `docker rm -f` で確実に停止
-- サーバ起動時に `label=tlaplus-studio=1` の残存コンテナを掃除
+- サーバ起動時に `label=tlaplus-pad=1` の残存コンテナを掃除
 
 ホストのシステム Java は一切使用しません。
 
@@ -94,9 +101,104 @@ Docker イメージが無い場合、API のヘルスチェックが失敗し、
 4. **トレース** — 反例の状態を `←/→` で移動。変更された変数を強調、アクション名をクリックで元のラベルへ
 5. **モデル** — cfg をフォーム編集して「適用」。定数や不変条件を変更して再実行
 6. **履歴** — 過去の実行を再表示・再実行・復元・JSON 出力
-7. **オプション** — Simulation / DFS / カバレッジ / デッドロック検査などを設定
+7. **オプション** — Simulation / DFS / カバレッジ / デッドロック検査 / 状態グラフ生成などを設定
+8. **式の評価** — モデルタブで定数式や初期状態の変数を評価
+9. **ZIP 入出力** — ZIP 内の `.tla` / `.cfg` を一括インポート、ワークスペース全体を ZIP エクスポート
 
 ![モデル設定](web/test/shot-model-editor.png)
+
+### 診断位置のマッピング
+
+PlusCal は TLC 実行前に TLA+ へ変換されますが、SANY / TLC の診断行番号は生成 TLA+ のものです。本ツールは変換前後を比較して、**元の PlusCal のラベル行**（例: `inc:`）へ逆引きして表示します。カバレッジ統計の行番号も同様に変換されます。
+
+### 未解決モジュールの検出
+
+`EXTENDS` しているモジュールが標準モジュールにもワークスペース内にも存在しない場合、ファイル一覧に ⚠ を表示し、診断タブに警告を出します。`MODULE` 名とファイル名の不一致も警告します。
+
+### 式の評価・状態グラフ
+
+- モデルタブの「式を評価」で、TLC の初期状態における式の値を確認できます（例: `1 + 2 * 3`, `Procs \cup {3}`, `total`）
+- オプションの「状態グラフを生成」を有効にすると、TLC の DOT 出力を Graphviz（WASM）で SVG 表示します（BFS のみ）
+
+![状態グラフ](web/test/shot-graph.png)
+
+
+## Emacs キーバインド
+
+「⚙ オプション」の「Emacs キーバインド」で切り替えられます（既定 ON、localStorage に保存）。
+
+| キー | 動作 |
+|---|---|
+| `Ctrl-p` / `Ctrl-n` | 上 / 下へ移動（補完表示中は候補選択） |
+| `Alt-p` / `Alt-n` | 上 / 下へ移動の代替キー（`Ctrl-N` がブラウザに奪われる場合用） |
+| `Ctrl-b` / `Ctrl-f` | 左 / 右へ移動 |
+| `Ctrl-a` / `Ctrl-e` | 行頭 / 行末へ |
+| `Ctrl-k` | カーソルから行末まで kill（行末では改行、連続実行は連結） |
+| `Ctrl-y` | kill ring から yank |
+| `Ctrl-w` / `Alt-w` | 選択範囲（未選択時は単語）を kill / コピー |
+| `Ctrl-d` / `Ctrl-h` | 前方 / 後方削除 |
+| `Ctrl-o` / `Ctrl-t` | 行分割 / 文字入れ替え |
+| `Ctrl-v` | ページ送り |
+| `Ctrl-Shift-v` | システムクリップボードから貼り付け |
+| `Alt-<` / `Alt->` | バッファ先頭 / 末尾 |
+| `Ctrl-g` | 補完ポップアップを閉じる |
+
+kill ring は全ファイルで共有され、`Ctrl-k` / `Ctrl-w` の内容を `Ctrl-y` で貼り付けられます。通常のクリップボードを使いたい場合は `Ctrl-Shift-v` を使用してください。
+
+## アプリのショートカット
+
+Emacs キーバインド以外の、このツール固有のショートカットです。
+
+| キー | 動作 |
+|---|---|
+| `Ctrl/Cmd` + `Enter` | 検証実行（TLC） |
+| `Ctrl` + `Space` | コード補完を起動 |
+| `F12` | 定義へジャンプ |
+| `Shift` + `F12` | 参照検索 |
+| `F2` | シンボル名の変更（ワークスペース内） |
+| `Ctrl` + クリック | 定義へジャンプ |
+| `Ctrl/Cmd` + `/` | コメント切替 |
+| `Ctrl` + `Shift` + `[` / `]` | 折りたたみ / 解除 |
+| `Ctrl/Cmd` + `F` | エディタ内検索 |
+| `Ctrl/Cmd` + `Z` | 元に戻す |
+| `Ctrl/Cmd` + `Shift` + `Z` | やり直し |
+| `Tab` | インデント |
+| `Esc` | 補完・検索を閉じる |
+
+キーバインドが有効なのは **CodeMirror エディタ内にフォーカスがあるとき**です（仕様・設定・生成 TLA+）。ファイル一覧、ツールバー、モデルフォームの入力欄などでは通常のブラウザ動作になります。`Ctrl-n/p` は補完ポップアップ表示中のみ候補選択として働きます。
+
+### パッケージとしての再利用
+
+Emacs キーバインドは `packages/emacs-codemirror/` に独立した CodeMirror 6 パッケージとして切り出されています。React や TLA+ には依存しません。
+
+```js
+import { emacs } from '@tlaplus-pad/emacs-codemirror';
+import { autocompleteAdapter } from '@tlaplus-pad/emacs-codemirror/autocomplete';
+
+const extension = emacs({
+  enabled: () => preferences.emacsMode,
+  completion: autocompleteAdapter, // 任意
+});
+```
+
+- kill ring は DOM 非依存（`KillRing`）で、全エディタ共有が既定
+- `bindings` でキーの追加・上書き・無効化が可能
+- 補完連携は任意のアダプタ（`{ isActive, next, prev, close }`）
+- 詳細は `packages/emacs-codemirror/README.md`
+
+テスト:
+
+```bash
+npm run test:package   # kill ring のユニットテスト
+```
+
+## バージョン表示
+
+- ヘッダーのタイトル横に `v0.1.0` を常時表示
+- 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
+- **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
+
+![About](web/test/shot-about.png)
 
 ## CLI
 
@@ -131,10 +233,13 @@ cp specs/Counter.tla /tmp/Counter.tla
 ## テスト
 
 ```bash
-npm run test:e2e
+npm run test:e2e       # アプリ全体（要 Docker イメージ）
+npm run test:unit      # サーバーパーサ + Emacs パッケージ
+npm run test:server    # line-map / parse / tlc-options のユニットテスト
+npm run test:package   # kill ring のユニットテスト
 ```
 
-Docker イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・定義ジャンプ・参照・アウトライン・トレース探索・cfg フォーム・TLC オプション・カバレッジ・実行履歴・ZIP・フォントサイズ・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+Docker イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・定義ジャンプ・参照・アウトライン・トレース探索・cfg フォーム・TLC オプション・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
 
 ## 注意事項
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isPlusCal, sanitizeModuleName } from './java.mjs';
 import { runJvm } from './docker.mjs';
 import { parsePcalDiagnostics } from './parse.mjs';
+import { buildLineMap, mapPosition } from './line-map.js';
 
 export const DEFAULT_CFG = 'SPECIFICATION Spec\n\nINVARIANT Invariant\n';
 
@@ -61,6 +62,7 @@ export async function writeTlaFiles(dir, files) {
  */
 export async function translateAll(dir, files, tlaNames) {
   const translations = {};
+  const lineMaps = {};
   const diagnostics = [];
 
   for (const name of tlaNames) {
@@ -78,9 +80,10 @@ export async function translateAll(dir, files, tlaNames) {
       }
     }
     translations[name] = translated;
+    lineMaps[name] = buildLineMap(original, translated);
   }
 
-  return { translations, diagnostics };
+  return { translations, diagnostics, lineMaps };
 }
 
 export function moduleToFile(translations) {
@@ -92,9 +95,21 @@ export function moduleToFile(translations) {
   return map;
 }
 
-export function attachFiles(diagnostics, moduleMap, fallback) {
-  return diagnostics.map((d) => ({
-    ...d,
-    file: (d.module && moduleMap.get(d.module)) || fallback,
-  }));
+export function attachFiles(diagnostics, moduleMap, fallback, lineMaps = {}) {
+  return diagnostics.map((d) => {
+    const file = (d.module && moduleMap.get(d.module)) || fallback;
+    const info = lineMaps[file];
+    const start = mapPosition(info, d.line || 1, d.col || 1);
+    const end = d.endLine ? mapPosition(info, d.endLine, d.endCol || d.col || 1) : null;
+    return {
+      ...d,
+      file,
+      line: start.line,
+      col: start.col,
+      endLine: end?.line,
+      endCol: end?.col,
+      translatedLine: d.line,
+      translatedCol: d.col,
+    };
+  });
 }

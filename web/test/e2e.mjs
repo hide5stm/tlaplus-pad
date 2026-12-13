@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core';
+import { zipSync, strToU8 } from 'fflate';
 import fs from 'node:fs/promises';
 
 const OUT = new URL('./', import.meta.url).pathname;
@@ -10,6 +11,10 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage({ viewport: { width: 1500, height: 940 }, deviceScaleFactor: 1 });
+page.on('dialog', async (dialog) => {
+  if (dialog.type() === 'prompt') await dialog.accept('Twice');
+  else await dialog.accept();
+});
 
 const consoleErrors = [];
 const badResponses = [];
@@ -20,6 +25,10 @@ page.on('console', (m) => {
 page.on('response', (r) => { if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url()}`); });
 page.on('pageerror', (e) => consoleErrors.push(`PAGEERROR: ${e.message}`));
 
+const fileRow = (name) => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page.locator('.file-item').filter({ has: page.locator('.file-name', { hasText: new RegExp(`^${escaped}$`) }) });
+};
 const results = [];
 const check = (name, ok, extra = '') => {
   results.push({ name, ok, extra });
@@ -31,6 +40,24 @@ await page.waitForSelector('.cm-editor', { timeout: 15000 });
 check('エディタが2つ以上表示される', (await page.locator('.cm-editor').count()) >= 2);
 const healthText = await page.locator('.health').innerText();
 check('Docker サンドボックスが有効', /Docker ready/.test(healthText), healthText);
+
+const badSpec = `---- MODULE BadSem ----
+EXTENDS Integers
+
+(*--algorithm BadSem {
+variables x = 0;
+process (p \\in {1, 2}) {
+  inc: x := bar + 1;
+}
+} *)
+
+====
+`;
+const lintRes = await page.request.post(new URL('/api/lint', APP_URL).toString(), {
+  data: { files: [{ name: 'BadSem.tla', content: badSpec }], main: 'BadSem.tla' },
+});
+const lintJson = await lintRes.json();
+check('PlusCal の SANY 診断が元のラベル行にマップされる', lintJson.diagnostics?.[0]?.line === 7, `line=${lintJson.diagnostics?.[0]?.line} translated=${lintJson.diagnostics?.[0]?.translatedLine}`);
 
 // --- 1. completion ---------------------------------------------------------
 const specEditor = page.locator('.pane.left .cm-content').first();
@@ -176,6 +203,123 @@ check('エディタのフォントが 15px', fontSizes.editor === '15px', fontSi
 check('出力ログのフォントが 16px', fontSizes.log === '16px', fontSizes.log);
 check('ステータスバーのフォントが 12px', fontSizes.status === '12px', fontSizes.status);
 
+// --- 10b. Emacs key bindings ---------------------------------------------
+const emacsEditor = page.locator('.editor-slot:visible .cm-content');
+await emacsEditor.click();
+const statusPos = async () => {
+  const text = await page.locator('.statusbar').innerText();
+  const m = text.match(/Ln (\d+), Col (\d+)/);
+  return m ? { line: Number(m[1]), col: Number(m[2]) } : { line: 0, col: 0 };
+};
+
+await page.keyboard.press('Control+Home');
+const posHome = await statusPos();
+await page.keyboard.press('Control+e');
+const posEnd = await statusPos();
+check('Ctrl-e で行末へ移動', posEnd.line === 1 && posEnd.col > posHome.col, `col=${posEnd.col}`);
+await page.keyboard.press('Control+a');
+const posStart = await statusPos();
+check('Ctrl-a で行頭へ移動', posStart.col === 1, `col=${posStart.col}`);
+await page.keyboard.press('Control+n');
+const posDown = await statusPos();
+await page.keyboard.press('Control+p');
+const posUp = await statusPos();
+check('Ctrl-n / Ctrl-p で上下移動', posDown.line === 2 && posUp.line === 1, `${posDown.line} -> ${posUp.line}`);
+
+await page.keyboard.press('Control+Home');
+const beforeDelete = await emacsEditor.innerText();
+await page.keyboard.press('Control+d');
+const afterDelete = await emacsEditor.innerText();
+check('Ctrl-d で 1 文字削除', afterDelete.length === beforeDelete.length - 1, `${beforeDelete.length} -> ${afterDelete.length}`);
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(200);
+await page.keyboard.press('Control+Home');
+await page.keyboard.press('Alt+n');
+const posAltDown = await statusPos();
+await page.keyboard.press('Alt+p');
+const posAltUp = await statusPos();
+check('Alt-n / Alt-p の代替キーで上下移動', posAltDown.line === 2 && posAltUp.line === 1, `${posAltDown.line} -> ${posAltUp.line}`);
+
+const beforeKill = await emacsEditor.innerText();
+await page.keyboard.press('Control+Home');
+await page.keyboard.press('Control+k');
+const afterKill = await emacsEditor.innerText();
+check('Ctrl-k で行末まで kill', !afterKill.startsWith('---- MODULE'), afterKill.slice(0, 30).replace(/\n/g, '|'));
+await page.keyboard.press('Control+y');
+const afterYank = await emacsEditor.innerText();
+check('Ctrl-y で kill した行を yank', afterYank === beforeKill, `${beforeKill.length} -> ${afterYank.length}`);
+
+await page.keyboard.press('Control+Home');
+await page.keyboard.press('Control+k');
+await page.keyboard.press('Control+k');
+const afterDoubleKill = await emacsEditor.innerText();
+await page.keyboard.press('Control+y');
+const afterDoubleYank = await emacsEditor.innerText();
+check('連続 Ctrl-k が 1 つの kill に連結される', !afterDoubleKill.includes('---- MODULE') && afterDoubleYank === beforeKill);
+
+await page.keyboard.press('Control+Home');
+await page.keyboard.press('Control+v');
+const posPage = await statusPos();
+check('Ctrl-v でページ送り', posPage.line > 1, `line=${posPage.line}`);
+await page.keyboard.press('Control+Home');
+
+// Completion-aware Ctrl-n
+await page.keyboard.press('Control+End');
+await page.keyboard.type('\\su');
+await page.waitForTimeout(800);
+const popupVisible = await page.locator('.cm-tooltip-autocomplete').isVisible().catch(() => false);
+let selectedBefore = '';
+let selectedAfter = '';
+if (popupVisible) {
+  selectedBefore = await page.locator('.cm-tooltip-autocomplete li[aria-selected]').first().innerText().catch(() => '');
+  await page.keyboard.press('Control+n');
+  selectedAfter = await page.locator('.cm-tooltip-autocomplete li[aria-selected]').first().innerText().catch(() => '');
+}
+check('補完表示中の Ctrl-n は候補選択', popupVisible && selectedAfter !== selectedBefore, `${selectedBefore.slice(0, 30)} -> ${selectedAfter.slice(0, 30)}`);
+await page.keyboard.press('Escape');
+await page.keyboard.press('Control+z');
+
+// Emacs toggle
+await page.getByRole('button', { name: /オプション/ }).click();
+const emacsToggle = page.locator('.options-bar label', { hasText: 'Emacs キーバインド' }).locator('input[type=checkbox]');
+check('Emacs キーバインドが既定で有効', await emacsToggle.isChecked());
+await emacsToggle.uncheck();
+await page.getByRole('button', { name: '閉じる', exact: true }).click();
+await page.getByRole('button', { name: /オプション/ }).click();
+check('Emacs キーバインドを無効化できる', !(await emacsToggle.isChecked()));
+await emacsToggle.check();
+await page.getByRole('button', { name: '閉じる', exact: true }).click();
+
+// Comment toggle / folding
+await emacsEditor.click();
+await page.keyboard.press('Control+Home');
+const beforeComment = await emacsEditor.innerText();
+await page.keyboard.press('Control+/');
+await page.waitForTimeout(300);
+const afterComment = await emacsEditor.innerText();
+check('Ctrl-/ でコメント切替', /\\\*/.test(afterComment) && afterComment !== beforeComment, afterComment.slice(0, 30).replace(/\n/g, '|'));
+await page.keyboard.press('Control+/');
+await page.waitForTimeout(300);
+check('Ctrl-/ でコメントを元に戻せる', (await emacsEditor.innerText()) === beforeComment);
+const foldGutters = await page.locator('.cm-foldGutter .cm-gutterElement').count();
+check('コード折りたたみガターが表示される', foldGutters > 0, `elements=${foldGutters}`);
+
+// --- 10c. version / about -------------------------------------------------
+const chip = await page.locator('.version-chip').innerText();
+check('ヘッダーにバージョンが常時表示される', /^v\d+\.\d+\.\d+/.test(chip), chip);
+await page.locator('.logo-wrap').hover();
+await page.waitForTimeout(300);
+const tooltipText = await page.locator('.logo-tooltip').innerText();
+check('ロゴのホバーでバージョン情報が出る', /TLA\+ Tools/.test(tooltipText) && /TLC build/.test(tooltipText), tooltipText.replace(/\n/g, ' | ').slice(0, 120));
+await page.locator('.about-btn').click();
+await page.waitForTimeout(300);
+const aboutText = await page.locator('.about-modal').innerText();
+check('About モーダルに詳細バージョンが表示される', /TLA\+ Pad/.test(aboutText) && /tlaplus-pad-jre:17/.test(aboutText) && /TLC build/.test(aboutText));
+check('About にアプリ固有ショートカット一覧がある', /アプリのショートカット/.test(aboutText) && /検証実行/.test(aboutText) && /定義へジャンプ/.test(aboutText));
+check('About にブラウザ標準ショートカットの説明がない', !/新しいウィンドウ/.test(aboutText) && !/Chromium/.test(aboutText));
+await page.screenshot({ path: OUT + 'shot-about.png' });
+await page.locator('.about-close').click();
+
 // --- 11. run history ------------------------------------------------------
 await page.getByRole('button', { name: /履歴/ }).click();
 await page.waitForTimeout(500);
@@ -199,10 +343,10 @@ await page.waitForTimeout(900);
 const fileNames = await page.locator('.file-item .file-name').allInnerTexts();
 check('複数ファイルをインポートできる', ['Lib.tla', 'Main.tla', 'Main.cfg'].every((n) => fileNames.includes(n)), fileNames.join(', '));
 
-const mainRow = page.locator('.file-item', { hasText: 'Main.tla' });
+const mainRow = fileRow('Main.tla');
 await mainRow.hover();
 await mainRow.locator('button[title="検証対象にする"]').click();
-const cfgRow = page.locator('.file-item', { hasText: 'Main.cfg' });
+const cfgRow = fileRow('Main.cfg');
 await cfgRow.hover();
 await cfgRow.locator('button[title="使用する設定にする"]').click();
 await page.waitForTimeout(300);
@@ -215,8 +359,69 @@ const multiText = await page.locator('.result-card').innerText();
 check('複数モジュール（EXTENDS Lib）の検証が成功する', /検証成功/.test(multiText), multiText.split('\n')[0]);
 await page.screenshot({ path: OUT + 'shot-multimodule.png' });
 
+// --- 12b. expression evaluation ------------------------------------------
+await page.getByRole('button', { name: 'モデル', exact: true }).click();
+await page.waitForTimeout(400);
+await page.locator('.eval-input').fill('1 + 2 * 3');
+await page.getByRole('button', { name: '評価', exact: true }).click();
+await page.waitForSelector('.eval-result', { timeout: 60000 });
+const evalText = await page.locator('.eval-result').innerText();
+check('式を評価できる', /7/.test(evalText), evalText.slice(0, 80));
+
+// --- 12c. state graph -----------------------------------------------------
+await page.getByRole('button', { name: /オプション/ }).click();
+const graphToggle = page.locator('.options-bar label', { hasText: '状態グラフを生成' }).locator('input[type=checkbox]');
+await graphToggle.check();
+await page.getByRole('button', { name: '閉じる', exact: true }).click();
+await page.getByRole('button', { name: /検証実行/ }).click();
+await page.waitForSelector('.result-card.ok, .result-card.error', { timeout: 60000 });
+await page.getByRole('button', { name: 'グラフ', exact: true }).click();
+await page.waitForSelector('.graph-image', { timeout: 30000 });
+check('状態グラフが SVG で描画される', (await page.locator('.graph-image').count()) === 1);
+await page.screenshot({ path: OUT + 'shot-graph.png' });
+
+// --- 12d. unresolved module warning --------------------------------------
+const orphan = `---- MODULE Orphan ----\nEXTENDS Integers, MissingModule\n\nVARIABLE x\n\nInit == x = 0\nNext == x' = x\n====\n`;
+await page.locator('input[type=file]').setInputFiles({ name: 'Orphan.tla', mimeType: 'text/plain', buffer: Buffer.from(orphan) });
+await page.waitForTimeout(900);
+const orphanWarn = await fileRow('Orphan.tla').locator('.badge.warn').count();
+check('未解決モジュールを検出する', orphanWarn > 0, `badges=${orphanWarn}`);
+await page.getByRole('button', { name: /診断/ }).click();
+const diagText = await page.locator('.diagnostics').innerText();
+check('未解決モジュールが診断に表示される', /未解決のモジュール: MissingModule/.test(diagText), diagText.slice(0, 120).replace(/\n/g, ' | '));
+
+// --- 12e. F2 rename -------------------------------------------------------
+await fileRow('Lib.tla').click();
+await page.waitForTimeout(300);
+await page.locator('.editor-slot:visible .cm-content').click();
+await page.keyboard.press('Control+Home');
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('F2');
+await page.waitForTimeout(900);
+const libAfterRename = await page.locator('.editor-slot:visible .cm-content').innerText();
+check('F2 でシンボル名を変更できる', /Twice/.test(libAfterRename), libAfterRename.split('\n').slice(0, 5).join(' | '));
+await fileRow('Main.tla').click();
+await page.waitForTimeout(400);
+const mainAfterRename = await page.locator('.editor-slot:visible .cm-content').innerText();
+check('F2 の変更が参照側にも反映される', /Twice/.test(mainAfterRename), mainAfterRename.split('\n').slice(0, 8).join(' | '));
+
+// --- 12f. ZIP import ------------------------------------------------------
+const zipFiles = {
+  'proj/ZipLib.tla': strToU8(`---- MODULE ZipLib ----\nEXTENDS Naturals\n\nValue == 42\n\n====\n`),
+  'proj/ZipMain.tla': strToU8(`---- MODULE ZipMain ----\nEXTENDS Naturals, ZipLib\n\nVARIABLE z\n\nInit == z = 0\nNext == z' = z\nInv == z = Value\n====\n`),
+  'proj/ZipMain.cfg': strToU8('SPECIFICATION Spec\n'),
+};
+await page.locator('input[type=file]').setInputFiles({
+  name: 'project.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync(zipFiles)),
+});
+await page.waitForTimeout(900);
+const zipNames = await page.locator('.file-item .file-name').allInnerTexts();
+check('ZIP をインポートできる', ['ZipLib.tla', 'ZipMain.tla', 'ZipMain.cfg'].every((n) => zipNames.includes(n)), zipNames.join(', '));
+
 // --- 8. go-to-definition / references / outline ----------------------------
-await page.locator('.file-item', { hasText: 'Main.tla' }).click();
+await fileRow('Main.tla').click();
 await page.waitForTimeout(300);
 const visibleEditor = page.locator('.editor-slot:visible .cm-content');
 await visibleEditor.click();
@@ -240,7 +445,7 @@ await page.screenshot({ path: OUT + 'shot-references.png' });
 await page.getByRole('button', { name: 'アウトライン' }).click();
 await page.waitForTimeout(500);
 const outlineText = await page.locator('.outline').innerText();
-check('アウトラインにシンボルが表示される', /Double/.test(outlineText), outlineText.split('\n').slice(0, 5).join(' | '));
+check('アウトラインにシンボルが表示される', /Twice|Double/.test(outlineText), outlineText.split('\n').slice(0, 5).join(' | '));
 await page.screenshot({ path: OUT + 'shot-outline.png' });
 
 // --- 9. export -------------------------------------------------------------

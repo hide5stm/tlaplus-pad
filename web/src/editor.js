@@ -2,13 +2,15 @@ import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSp
   drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
   hoverTooltip } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, toggleLineComment } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
-import { bracketMatching, indentOnInput, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { lintGutter, lintKeymap, linter } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
 import { hoverForWord } from './language/tla.js';
+import { emacs } from '@tlaplus-pad/emacs-codemirror';
+import { autocompleteAdapter } from '@tlaplus-pad/emacs-codemirror/autocomplete';
 
 const highlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: '#c792ea', fontWeight: '600' },
@@ -88,7 +90,7 @@ function wordHover(view, pos) {
 
 export function createEditor({
   parent, doc = '', language, readOnly = false, completion,
-  linterSource, onChange, onCursor, onDefinition, onReferences,
+  linterSource, onChange, onCursor, onDefinition, onReferences, onRename, emacsEnabled,
 }) {
   const extensions = [
     lineNumbers(),
@@ -103,14 +105,19 @@ export function createEditor({
     indentOnInput(),
     bracketMatching(),
     closeBrackets(),
+    foldGutter(),
     highlightActiveLine(),
     highlightSelectionMatches(),
     syntaxHighlighting(highlightStyle),
     theme,
     EditorView.lineWrapping,
+    emacs({ enabled: emacsEnabled ?? true, completion: autocompleteAdapter }),
     keymap.of([
       ...(onDefinition ? [{ key: 'F12', run: (view) => { onDefinition(view, view.state.selection.main.head); return true; } }] : []),
       ...(onReferences ? [{ key: 'Shift-F12', run: (view) => { onReferences(view, view.state.selection.main.head); return true; } }] : []),
+      ...(onRename ? [{ key: 'F2', run: (view) => { onRename(view, view.state.selection.main.head); return true; } }] : []),
+      { key: 'Mod-/', run: toggleLineComment, preventDefault: true },
+      ...foldKeymap,
       ...closeBracketsKeymap,
       ...completionKeymap,
       ...defaultKeymap,

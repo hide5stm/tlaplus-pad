@@ -104,7 +104,7 @@ export const tlaLanguage = StreamLanguage.define({
 
 export const MODULE_NAMES = [
   'TLC', 'Integers', 'Naturals', 'Sequences', 'FiniteSets', 'Bags', 'Reals',
-  'Randomization', 'Json', 'IOUtils', 'CSV', 'SVG', 'Bitwise', 'Folds',
+  'Randomization', 'Json', 'IOUtils', 'CSV', 'SVG', 'Bitwise', 'Folds', 'TLCExt',
 ];
 
 const SYMBOLS = [

@@ -1,3 +1,4 @@
+// Internal ID kept for backward compatibility with existing browser data.
 const DB_NAME = 'tlaplus-studio';
 const DB_VERSION = 1;
 const STORE = 'runs';

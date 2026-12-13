@@ -1,9 +1,12 @@
 {
-  "name": "tlaplus-studio",
-  "version": "0.1.0",
+  "name": "tlaplus-pad",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Browser frontend for TLA+ / PlusCal (C-syntax) with completion, lint and TLC verification",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"npm:server\" \"npm:web\"",
     "server": "node server/index.mjs",
@@ -11,8 +14,11 @@
     "build": "vite build --config web/vite.config.js",
     "preview": "vite preview --config web/vite.config.js",
     "test:e2e": "node web/test/e2e.mjs",
-    "docker:build": "docker build -t tlaplus-studio-jre:17 docker",
-    "docker:status": "docker image inspect tlaplus-studio-jre:17 --format '{{.Id}}'"
+    "test:package": "npm test --workspace @tlaplus-pad/emacs-codemirror",
+    "test:server": "node --test server/test/*.test.js",
+    "test:unit": "npm run test:server && npm run test:package",
+    "docker:build": "docker build -t tlaplus-pad-jre:17 docker",
+    "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",
@@ -24,6 +30,7 @@
     "@codemirror/view": "^6.38.6",
     "@lezer/highlight": "^1.2.1",
     "@lumis-sh/wasm-tlaplus": "^0.26.2",
+    "@viz-js/viz": "^3.32.0",
     "express": "^4.21.2",
     "fflate": "^0.8.4",
     "react": "^19.2.0",

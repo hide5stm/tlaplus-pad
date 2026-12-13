@@ -1,4 +1,4 @@
-# TLA+ Studio sandbox runtime.
+# TLA+ Pad sandbox runtime.
 # Only the JDK lives in the image; the tla2tools.jar and the workspace are
 # bind-mounted read-only / read-write respectively at run time.
 FROM eclipse-temurin:17-jre-alpine

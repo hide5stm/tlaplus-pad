@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { JAR } from './java.mjs';
 
-export const IMAGE = process.env.TLA_IMAGE || 'tlaplus-studio-jre:17';
+export const IMAGE = process.env.TLA_IMAGE || 'tlaplus-pad-jre:17';
 const CONTAINER_JAR = '/opt/tla2tools.jar';
 const CONTAINER_WORK = '/work';
 
@@ -33,10 +33,16 @@ export async function dockerStatus() {
 }
 
 export async function cleanupOrphans() {
-  const result = await execDocker(['ps', '-q', '--filter', 'label=tlaplus-studio=1']);
-  const ids = result.stdout.split(/\s+/).filter(Boolean);
-  for (const id of ids) await execDocker(['rm', '-f', id]);
-  return ids.length;
+  let removed = 0;
+  // Clean both current and legacy labels so upgraded installs do not leak
+  // containers started by an older version.
+  for (const label of ['tlaplus-pad=1', 'tlaplus-studio=1']) {
+    const result = await execDocker(['ps', '-q', '--filter', `label=${label}`]);
+    const ids = result.stdout.split(/\s+/).filter(Boolean);
+    for (const id of ids) await execDocker(['rm', '-f', id]);
+    removed += ids.length;
+  }
+  return removed;
 }
 
 /**
@@ -59,7 +65,7 @@ export function runJvm(mainClass, args, opts = {}) {
 
   if (!runDir) throw new Error('runDir is required for sandboxed execution');
 
-  const name = `tlaplus-studio-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const name = `tlaplus-pad-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   const gid = typeof process.getgid === 'function' ? process.getgid() : null;
   const containerMemory = Math.max(384, Math.min(8192, memoryMb + 384));
@@ -67,7 +73,7 @@ export function runJvm(mainClass, args, opts = {}) {
 
   const dockerArgs = [
     'run', '--rm', '--name', name,
-    '--label', 'tlaplus-studio=1',
+    '--label', 'tlaplus-pad=1',
     '--network', 'none',
     '--read-only',
     '--tmpfs', '/tmp:rw,size=128m',

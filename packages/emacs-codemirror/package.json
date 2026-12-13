@@ -1,0 +1,37 @@
+{
+  "name": "@tlaplus-pad/emacs-codemirror",
+  "version": "0.2.0",
+  "description": "Emacs-style key bindings and kill ring for CodeMirror 6",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./autocomplete": "./src/autocomplete.js"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "peerDependencies": {
+    "@codemirror/autocomplete": "^6.0.0",
+    "@codemirror/commands": "^6.0.0",
+    "@codemirror/state": "^6.0.0",
+    "@codemirror/view": "^6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@codemirror/autocomplete": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "codemirror",
+    "emacs",
+    "keymap",
+    "kill-ring"
+  ],
+  "license": "MIT"
+}

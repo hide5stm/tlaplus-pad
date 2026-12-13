@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAR="$ROOT/tools/tla2tools.jar"
-IMAGE="${TLA_IMAGE:-tlaplus-studio-jre:17}"
+IMAGE="${TLA_IMAGE:-tlaplus-pad-jre:17}"
 WORKDIR="$(pwd)"
 
 usage() {

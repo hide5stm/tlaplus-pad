@@ -7,6 +7,9 @@ import { cleanupOrphans, dockerStatus, runJvm } from './docker.mjs';
 import { parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './parse.mjs';
 import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
 import { parseJsonTrace } from './trace-json.mjs';
+import { readVersions } from './version.mjs';
+import { mapCoverageText } from './line-map.js';
+import { evaluateExpression } from './eval.mjs';
 import {
   DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
 } from './workspace.mjs';
@@ -21,6 +24,7 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '4mb' }));
 
 const active = new Set();
+const VERSIONS = await readVersions();
 
 app.get('/api/health', async (_req, res) => {
   const docker = await dockerStatus();
@@ -34,7 +38,9 @@ app.get('/api/health', async (_req, res) => {
   res.status(docker.ok && jar ? 200 : 503).json({
     ok: docker.ok && jar,
     jar: jar ? path.relative(ROOT, JAR) : null,
-    version: 'tla2tools v1.8.0',
+    version: `tla2tools ${VERSIONS.tlaTools.release}`,
+    versions: VERSIONS,
+    node: process.version,
     docker,
   });
 });
@@ -84,7 +90,7 @@ app.post('/api/lint', async (req, res) => {
   try {
     await writeTlaFiles(dir, ws.files);
 
-    const { translations, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
     const translated = translations[ws.main] || ws.files.get(ws.main) || '';
     if (pcalDiags.length > 0) {
       return res.json({
@@ -96,7 +102,7 @@ app.post('/api/lint', async (req, res) => {
     const sany = await runJvm('tla2sany.SANY', [ws.main], { runDir: dir, timeoutMs: 45_000 });
     const output = `${sany.stdout}\n${sany.stderr}`;
     const diagnostics = attachFiles(
-      parseSanyDiagnostics(output), moduleToFile(translations), ws.main,
+      parseSanyDiagnostics(output), moduleToFile(translations), ws.main, lineMaps,
     );
     const ok = diagnostics.every((d) => d.severity !== 'error');
     res.json({
@@ -108,6 +114,46 @@ app.post('/api/lint', async (req, res) => {
       translations,
       output: ok ? tail(output, 12) : tail(output, 60),
     });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: describeError(err) });
+  } finally {
+    await removeRunDir(dir);
+  }
+});
+
+/**
+ * POST /api/eval  { files, main, cfg, expression }
+ * Evaluate a constant-level TLA+ expression in the sandbox.
+ */
+app.post('/api/eval', async (req, res) => {
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  const expression = typeof req.body?.expression === 'string' ? req.body.expression.trim() : '';
+  if (!expression || expression.length > 10_000) {
+    return res.status(400).json({ ok: false, error: '評価する式を指定してください' });
+  }
+  const dir = await makeRunDir();
+  try {
+    await writeTlaFiles(dir, ws.files);
+    const { diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
+    if (diagnostics.length > 0) {
+      return res.status(400).json({
+        ok: false, error: 'PlusCal の変換に失敗しました', diagnostics,
+      });
+    }
+    const result = await evaluateExpression({
+      runDir: dir,
+      mainName: ws.main,
+      cfg: ws.cfg,
+      expression,
+      timeoutMs: 30_000,
+      memoryMb: 512,
+    });
+    res.json({ ...result, main: ws.main, expression });
   } catch (err) {
     res.status(500).json({ ok: false, error: describeError(err) });
   } finally {
@@ -173,7 +219,7 @@ app.post('/api/verify', async (req, res) => {
     if (ws.tlaNames.some((n) => isPlusCal(ws.files.get(n)))) {
       send({ type: 'status', phase: 'translate', message: 'PlusCal を TLA+ に変換中…' });
     }
-    const { translations, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
+    const { translations, lineMaps, diagnostics: pcalDiags } = await translateAll(dir, ws.files, ws.tlaNames);
     if (pcalDiags.length > 0) {
       send({
         type: 'result', ok: false, stage: 'pcal',
@@ -227,9 +273,23 @@ app.post('/api/verify', async (req, res) => {
       }
     }
 
+    let graph = '';
+    let graphError = '';
+    if (options.dumpGraph && options.mode === 'bfs') {
+      try {
+        graph = await fs.readFile(path.join(dir, 'graph.dot'), 'utf8');
+        if (graph.length > 2_000_000) {
+          graph = '';
+          graphError = '状態グラフが大きすぎるため省略しました';
+        }
+      } catch {
+        graphError = '状態グラフが生成されませんでした';
+      }
+    }
+
     const diagnostics = summary.ok
       ? []
-      : attachFiles(parseSanyDiagnostics(output), moduleToFile(translations), ws.main);
+      : attachFiles(parseSanyDiagnostics(output), moduleToFile(translations), ws.main, lineMaps);
 
     send({
       type: 'result',
@@ -240,7 +300,9 @@ app.post('/api/verify', async (req, res) => {
       stats: summary.stats,
       trace: summary.trace,
       traceData,
-      coverage: extractCoverage(output),
+      graph,
+      graphError,
+      coverage: mapCoverageText(extractCoverage(output), moduleToFile(translations), lineMaps),
       options,
       main: ws.main,
       exitCode: result.code,
@@ -290,5 +352,5 @@ if (!sandbox.ok) {
 }
 
 app.listen(PORT, HOST, () => {
-  console.log(`TLA+ Studio API listening on http://${HOST}:${PORT}`);
+  console.log(`TLA+ Pad API listening on http://${HOST}:${PORT}`);
 });

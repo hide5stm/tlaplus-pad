@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { forceLinting } from '@codemirror/lint';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, strToU8, unzipSync, strFromU8 } from 'fflate';
 import { createEditor, setDoc, goToOffset } from './editor.js';
-import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource } from './language/tla.js';
+import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
 import { localLint, lineColToOffset } from './analysis.js';
-import { translateWorkspace, lintWorkspace, verify } from './api.js';
+import { translateWorkspace, lintWorkspace, verify, evaluate } from './api.js';
 import { SAMPLES } from './samples.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
 import { clearRuns, deleteRun, listRuns, saveRun } from './history.js';
 
+// Storage keys are kept as "tlaplus-studio" so existing workspaces survive.
 const LS_WS = 'tlaplus-studio.workspace.v2';
 const LS_PREFS = 'tlaplus-studio.prefs';
 const DEFAULT_CFG = 'SPECIFICATION Spec\n\nINVARIANT Invariant\n';
@@ -94,7 +95,7 @@ function loadPrefs() {
       sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
       mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
       coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
-      continueOnViolation: false, diffTrace: false,
+      continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
       ...JSON.parse(localStorage.getItem(LS_PREFS) || '{}'),
     };
   } catch {
@@ -102,7 +103,7 @@ function loadPrefs() {
       sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
       mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
       coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
-      continueOnViolation: false, diffTrace: false,
+      continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
     };
   }
 }
@@ -164,9 +165,17 @@ export default function App() {
   const [checkDeadlock, setCheckDeadlock] = useState(initialPrefs.checkDeadlock);
   const [continueOnViolation, setContinueOnViolation] = useState(initialPrefs.continueOnViolation);
   const [diffTrace, setDiffTrace] = useState(initialPrefs.diffTrace);
+  const [dumpGraph, setDumpGraph] = useState(initialPrefs.dumpGraph);
+  const [emacsMode, setEmacsMode] = useState(initialPrefs.emacsMode);
   const [history, setHistory] = useState([]);
   const [selectedRun, setSelectedRun] = useState(null);
   const [runMeta, setRunMeta] = useState(null);
+  const [showAbout, setShowAbout] = useState(false);
+  const [healthInfo, setHealthInfo] = useState(null);
+  const [evalExpr, setEvalExpr] = useState('');
+  const [evalBusy, setEvalBusy] = useState(false);
+  const [evalResult, setEvalResult] = useState(null);
+  const [editorIssue, setEditorIssue] = useState(null);
 
   const filesRef = useRef(files);
   const activeIdRef = useRef(activeId);
@@ -180,6 +189,7 @@ export default function App() {
   const symbolIndexRef = useRef([]);
   const definitionRef = useRef(null);
   const referencesRef = useRef(null);
+  const renameRef = useRef(null);
   const pendingJumpRef = useRef(null);
   const importSelectRef = useRef(null);
   const abortRef = useRef(null);
@@ -190,6 +200,7 @@ export default function App() {
   const workspaceRef = useRef(null);
   const dragging = useRef(false);
   const runLogRef = useRef([]);
+  const emacsModeRef = useRef(emacsMode);
 
   const activeFile = files.find((f) => f.id === activeId) || files[0];
   const mainFile = files.find((f) => f.id === mainId && f.name.endsWith('.tla'))
@@ -203,11 +214,19 @@ export default function App() {
   const cfgModel = cfgFile ? parseConfig(cfgFile.content) : null;
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
+  const versions = healthInfo?.versions;
+  const studioVersion = versions?.studio || '0.2.0';
+  const tlaToolsLabel = versions?.tlaTools
+    ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
+    : '—';
+  const tlcBuild = versions?.tlc || '—';
+  const dockerInfo = healthInfo?.docker;
 
   useEffect(() => { filesRef.current = files; }, [files]);
   useEffect(() => { activeIdRef.current = activeId; }, [activeId]);
   useEffect(() => { mainIdRef.current = mainId; }, [mainId]);
   useEffect(() => { cfgIdRef.current = cfgId; }, [cfgId]);
+  useEffect(() => { emacsModeRef.current = emacsMode; }, [emacsMode]);
 
   useEffect(() => {
     try {
@@ -220,10 +239,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(LS_PREFS, JSON.stringify({
       sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
-      coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace,
+      coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
     }));
   }, [sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
-    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace]);
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode]);
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -238,7 +257,7 @@ export default function App() {
   useEffect(() => {
     fetch('/api/health')
       .then((r) => r.json())
-      .then((d) => setHealth(d.ok ? 'ok' : 'error'))
+      .then((d) => { setHealth(d.ok ? 'ok' : 'error'); setHealthInfo(d); })
       .catch(() => setHealth('error'));
   }, []);
 
@@ -300,12 +319,21 @@ export default function App() {
 
     for (const file of files) {
       let entry = map.get(file.id);
+      if (entry && !stack.contains(entry.host)) {
+        // The host was detached (e.g. a fast-refresh remount); rebuild it.
+        try { entry.view.destroy(); } catch { /* ignore */ }
+        entry.host.remove();
+        map.delete(file.id);
+        entry = null;
+      }
       if (!entry) {
         const host = document.createElement('div');
         host.className = 'editor-slot';
         stack.appendChild(host);
         const isCfg = file.name.endsWith('.cfg');
-        const view = createEditor({
+        let view;
+        try {
+          view = createEditor({
           parent: host,
           doc: file.content,
           language: isCfg ? cfgLanguage : tlaLanguage,
@@ -325,11 +353,20 @@ export default function App() {
           },
           onDefinition: isCfg ? null : (v, pos) => definitionRef.current?.(v, file.id, pos),
           onReferences: isCfg ? null : (v, pos) => referencesRef.current?.(v, file.id, pos),
+          onRename: isCfg ? null : (v, pos) => renameRef.current?.(v, file.id, pos),
+          emacsEnabled: () => emacsModeRef.current,
           onChange: (value) => updateFileContent(file.id, value),
-          onCursor: (c) => {
-            if (activeIdRef.current === file.id) setCursor(c);
-          },
-        });
+            onCursor: (c) => {
+              if (activeIdRef.current === file.id) setCursor(c);
+            },
+          });
+          setEditorIssue(null);
+        } catch (err) {
+          console.error('エディタの初期化に失敗しました', err);
+          setEditorIssue(String(err?.message || err));
+          host.remove();
+          continue;
+        }
         entry = { view, host, isCfg };
         map.set(file.id, entry);
       } else {
@@ -353,6 +390,18 @@ export default function App() {
     }
   }, [files, activeId, updateFileContent]);
 
+  // Destroy all editors when the component unmounts (including HMR remounts).
+  useEffect(() => {
+    const map = editorsRef.current;
+    return () => {
+      for (const entry of map.values()) {
+        try { entry.view.destroy(); } catch { /* ignore */ }
+        entry.host.remove();
+      }
+      map.clear();
+    };
+  }, []);
+
   // ---- read-only editor for generated TLA+ ----
   useEffect(() => {
     if (!translatedHostRef.current || transViewRef.current) return;
@@ -361,6 +410,7 @@ export default function App() {
       doc: '',
       language: tlaLanguage,
       readOnly: true,
+      emacsEnabled: () => emacsModeRef.current,
     });
     return () => {
       transViewRef.current?.destroy();
@@ -458,10 +508,55 @@ export default function App() {
     setStatus({ kind: 'idle', message: `${w.word} の参照 ${refs.length} 件` });
   }, []);
 
+  const renameSymbolAt = useCallback((view, fileId, pos) => {
+    const w = wordAt(view.state.doc.toString(), pos);
+    if (!w) return;
+    const positions = [];
+    const seen = new Set();
+    for (const entry of symbolIndexRef.current) {
+      for (const item of [...entry.symbols, ...entry.refs]) {
+        if (item.name !== w.word) continue;
+        const key = `${item.fileId}:${item.from}:${item.to}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        positions.push(item);
+      }
+    }
+    if (positions.length === 0) {
+      setStatus({ kind: 'idle', message: `"${w.word}" の定義が見つかりません` });
+      return;
+    }
+    const newName = window.prompt(`"${w.word}" を新しい名前に変更`, w.word);
+    if (!newName || newName === w.word) return;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) {
+      setAlert('識別子として使用できない名前です');
+      return;
+    }
+    if (!window.confirm(`"${w.word}" を "${newName}" に変更します（${positions.length} 箇所）。よろしいですか？`)) return;
+
+    const byFile = new Map();
+    for (const item of positions) {
+      const list = byFile.get(item.fileId) || [];
+      list.push({ from: item.from, to: item.to });
+      byFile.set(item.fileId, list);
+    }
+    setFiles((prev) => prev.map((file) => {
+      const list = byFile.get(file.id);
+      if (!list) return file;
+      let content = file.content;
+      for (const p of [...list].sort((a, b) => b.from - a.from)) {
+        content = content.slice(0, p.from) + newName + content.slice(p.to);
+      }
+      return { ...file, content };
+    }));
+    setStatus({ kind: 'ok', message: `"${w.word}" → "${newName}"（${positions.length} 箇所）` });
+  }, []);
+
   useEffect(() => {
     definitionRef.current = goToDefinitionAt;
     referencesRef.current = findReferencesAt;
-  }, [goToDefinitionAt, findReferencesAt]);
+    renameRef.current = renameSymbolAt;
+  }, [goToDefinitionAt, findReferencesAt, renameSymbolAt]);
 
   // ---- TLA+ / TLC operations ----
   const applyTranslations = useCallback((res) => {
@@ -538,6 +633,27 @@ export default function App() {
     }
   }, [busy, running, mainFile?.name, applyTranslations, applyServerDiagnostics]);
 
+  const onEvaluate = useCallback(async () => {
+    if (evalBusy) return;
+    if (!mainFile) { setAlert('検証対象の .tla ファイルがありません'); return; }
+    if (!evalExpr.trim()) return;
+    setEvalBusy(true);
+    setEvalResult(null);
+    try {
+      const res = await evaluate({
+        files: workspacePayload(),
+        main: mainFile.name,
+        cfg: cfgFile?.content || DEFAULT_CFG,
+        expression: evalExpr,
+      });
+      setEvalResult(res);
+    } catch (err) {
+      setEvalResult({ ok: false, error: String(err?.message || err) });
+    } finally {
+      setEvalBusy(false);
+    }
+  }, [evalBusy, evalExpr, mainFile, cfgFile]);
+
   const startRun = useCallback((snapshot, mainName, cfgText, cfgName, opts, meta = {}) => {
     if (running) return;
     abortRef.current?.();
@@ -609,7 +725,7 @@ export default function App() {
 
   const runOptions = () => ({
     workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
-    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace,
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph,
   });
 
   const onRun = useCallback(() => {
@@ -628,7 +744,7 @@ export default function App() {
     );
   }, [running, mainFile, cfgFile, startRun, workers, timeoutSec, memoryMb, mode, depth,
     simulations, dfidDepth, seed, coverageMin, maxSetSize, checkDeadlock,
-    continueOnViolation, diffTrace]);
+    continueOnViolation, diffTrace, dumpGraph]);
 
   const stop = () => {
     abortRef.current?.();
@@ -659,6 +775,7 @@ export default function App() {
     if (o.checkDeadlock != null) setCheckDeadlock(o.checkDeadlock);
     if (o.continueOnViolation != null) setContinueOnViolation(o.continueOnViolation);
     if (o.diffTrace != null) setDiffTrace(o.diffTrace);
+    if (o.dumpGraph != null) setDumpGraph(o.dumpGraph);
     setSample('');
     setStatus({ kind: 'idle', message: `履歴の構成を復元しました: ${run.label}` });
   }, []);
@@ -869,18 +986,55 @@ export default function App() {
   const importFiles = async (picked) => {
     const list = [...(picked || [])];
     if (list.length === 0) return;
-    const incoming = [];
+    const incomingMap = new Map();
+    let skipped = 0;
+    let limitHit = false;
+
+    const addIncoming = (name, content) => {
+      if (incomingMap.size >= 100) { limitHit = true; return false; }
+      incomingMap.set(name, content);
+      return true;
+    };
+
     for (const file of list) {
-      const content = await file.text();
-      let name;
-      if (file.name.toLowerCase().endsWith('.cfg')) {
-        name = safeFileName(file.name);
-      } else {
-        const mod = moduleNameOf(content) || file.name.replace(/\.tla$/i, '');
-        name = safeFileName(`${mod}.tla`);
+      if (limitHit) break;
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        let entries;
+        try {
+          entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+        } catch {
+          setAlert(`ZIP を読み込めません: ${file.name}`);
+          continue;
+        }
+        let total = 0;
+        for (const [path, data] of Object.entries(entries)) {
+          const base = path.split('/').pop();
+          if (!base || base.startsWith('.') || !/\.(tla|cfg)$/i.test(base)) { skipped++; continue; }
+          if (data.length > 1_000_000) { skipped++; continue; }
+          total += data.length;
+          if (total > 5_000_000) { setAlert('ZIP 内のファイルサイズが大きすぎます'); break; }
+          const content = strFromU8(data);
+          const name = base.toLowerCase().endsWith('.cfg')
+            ? safeFileName(base)
+            : safeFileName(`${moduleNameOf(content) || base.replace(/\.tla$/i, '')}.tla`);
+          if (!addIncoming(name, content)) break;
+        }
+        continue;
       }
-      incoming.push({ name, content });
+
+      const content = await file.text();
+      const name = file.name.toLowerCase().endsWith('.cfg')
+        ? safeFileName(file.name)
+        : safeFileName(`${moduleNameOf(content) || file.name.replace(/\.tla$/i, '')}.tla`);
+      addIncoming(name, content);
     }
+
+    const incoming = [...incomingMap.entries()].map(([name, content]) => ({ name, content }));
+    if (incoming.length === 0) {
+      setStatus({ kind: 'idle', message: 'インポートできるファイルがありませんでした' });
+      return;
+    }
+
     const hadTla = filesRef.current.some((f) => f.name.endsWith('.tla'));
     const hadCfg = filesRef.current.some((f) => f.name.endsWith('.cfg'));
     const firstTla = incoming.find((f) => f.name.endsWith('.tla'));
@@ -902,7 +1056,9 @@ export default function App() {
       cfgName: hadCfg ? undefined : firstCfg?.name,
     };
     setSample('');
-    setStatus({ kind: 'idle', message: `${incoming.length} ファイルをインポートしました` });
+    const skippedNote = skipped > 0 ? `（対象外 ${skipped} 件をスキップ）` : '';
+    const limitNote = limitHit ? '（上限 100 ファイルに達しました）' : '';
+    setStatus({ kind: 'idle', message: `${incoming.length} ファイルをインポートしました${skippedNote}${limitNote}` });
   };
 
   const downloadBlob = (name, blob) => {
@@ -930,6 +1086,37 @@ export default function App() {
   };
 
   // ---- diagnostics for the right pane ----
+  const moduleWarnings = [];
+  const warningFileIds = new Set();
+  {
+    const tlaFiles = files.filter((f) => f.name.endsWith('.tla'));
+    const localModules = new Set(tlaFiles.map((f) => moduleNameOf(f.content)).filter(Boolean));
+    for (const f of tlaFiles) {
+      const mod = moduleNameOf(f.content);
+      const base = f.name.slice(0, -4);
+      if (mod && mod !== base) {
+        moduleWarnings.push({
+          fileId: f.id, fileName: f.name, severity: 'warning', source: 'studio',
+          line: 1, col: 1, from: 0, message: `MODULE 名 (${mod}) とファイル名 (${base}) が一致しません`,
+        });
+        warningFileIds.add(f.id);
+      }
+      for (const m of f.content.matchAll(/^\s*EXTENDS\s+([^\n]+)/gm)) {
+        const line = f.content.slice(0, m.index).split('\n').length;
+        const col = m[0].indexOf('EXTENDS') + 1;
+        const names = m[1].replace(/\\\*.*$/, '').split(',').map((s) => s.trim()).filter(Boolean);
+        for (const name of names) {
+          if (MODULE_NAMES.includes(name) || localModules.has(name)) continue;
+          moduleWarnings.push({
+            fileId: f.id, fileName: f.name, severity: 'warning', source: 'studio',
+            line, col, message: `未解決のモジュール: ${name}`,
+          });
+          warningFileIds.add(f.id);
+        }
+      }
+    }
+  }
+
   const localDisplay = [];
   for (const [id, list] of localDiagsRef.current) {
     const file = files.find((f) => f.id === id);
@@ -953,7 +1140,7 @@ export default function App() {
     }
   }
   void localVersion;
-  const viewDiagnostics = mergeDiagItems(serverDiagItems, localDisplay);
+  const viewDiagnostics = mergeDiagItems(serverDiagItems, [...localDisplay, ...moduleWarnings]);
   const errorCount = viewDiagnostics.filter((d) => d.severity !== 'warning').length;
   const activeIsCfg = activeFile?.name?.endsWith('.cfg');
   const pluscalInWorkspace = files.some((f) => f.name.endsWith('.tla') && /--\s*algorithm\s|--\s*fair\s+algorithm\s/.test(f.content));
@@ -980,9 +1167,27 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <div className="logo">TLA<span>+</span></div>
+          <div className="logo-wrap">
+            <div
+              className="logo"
+              tabIndex={0}
+              role="button"
+              aria-label="バージョン情報"
+              onClick={() => setShowAbout(true)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowAbout(true); } }}
+            >
+              TLA<span>+</span>
+            </div>
+            <div className="logo-tooltip" role="tooltip">
+              <div className="lt-title">TLA+ Pad <b>v{studioVersion}</b></div>
+              <div>TLA+ Tools: {tlaToolsLabel}</div>
+              <div>TLC build: {tlcBuild}</div>
+              <div>Docker: {dockerInfo?.image || '—'}</div>
+              <div className="lt-hint">クリックで詳細（About）</div>
+            </div>
+          </div>
           <div className="brand-text">
-            <h1>TLA+ Studio</h1>
+            <h1>TLA+ Pad <span className="version-chip">v{studioVersion}</span></h1>
             <p>PlusCal C-syntax / TLA+ — 補完・Lint・モデル検査</p>
           </div>
         </div>
@@ -1000,6 +1205,9 @@ export default function App() {
           <div className={`health ${health}`} title="/api/health">
             <i /> {health === 'ok' ? 'Docker ready' : health === 'checking' ? '接続確認中…' : 'API / Docker 未接続'}
           </div>
+          <button className="about-btn" onClick={() => setShowAbout(true)} title="バージョン情報 (About)">
+            About
+          </button>
         </div>
       </header>
 
@@ -1057,6 +1265,8 @@ export default function App() {
           checkDeadlock={checkDeadlock} setCheckDeadlock={setCheckDeadlock}
           continueOnViolation={continueOnViolation} setContinueOnViolation={setContinueOnViolation}
           diffTrace={diffTrace} setDiffTrace={setDiffTrace}
+          dumpGraph={dumpGraph} setDumpGraph={setDumpGraph}
+          emacsMode={emacsMode} setEmacsMode={setEmacsMode}
           onClose={() => setShowOptions(false)}
         />
       )}
@@ -1073,7 +1283,7 @@ export default function App() {
           <div className="tabs filebar">
             <span className="pane-label">ワークスペース</span>
             <div className="tabs-spacer" />
-            <button className="tool" onClick={() => fileInputRef.current?.click()} title=".tla / .cfg をインポート">
+            <button className="tool" onClick={() => fileInputRef.current?.click()} title=".tla / .cfg / .zip をインポート">
               インポート
             </button>
             <button className="tool" onClick={exportZip} title="全ファイルを ZIP でダウンロード">
@@ -1084,7 +1294,7 @@ export default function App() {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".tla,.cfg"
+              accept=".tla,.cfg,.zip"
               hidden
               onChange={(e) => { importFiles(e.target.files); e.target.value = ''; }}
             />
@@ -1104,6 +1314,7 @@ export default function App() {
                   </span>
                   <span className="file-name">{f.name}</span>
                   <span className="file-badges">
+                    {warningFileIds.has(f.id) && <span className="badge warn" title="未解決モジュール / 名前不一致">⚠</span>}
                     {f.id === mainId && <span className="badge main" title="検証対象">▶</span>}
                     {f.id === cfgId && <span className="badge cfg" title="使用する設定">✓</span>}
                   </span>
@@ -1124,6 +1335,13 @@ export default function App() {
 
             <div className="editor-area">
               <div className="editor-stack" ref={stackRef} />
+              {editorIssue && (
+                <div className="editor-fallback">
+                  <p>エディタの初期化に失敗しました</p>
+                  <pre>{editorIssue}</pre>
+                  <button className="primary" onClick={() => window.location.reload()}>再読み込み</button>
+                </div>
+              )}
               <div className="statusbar">
                 <span className="file-label">{activeFile?.name || '—'}</span>
                 <span className="dot">·</span>
@@ -1150,6 +1368,9 @@ export default function App() {
             </button>
             <button className={rightTab === 'trace' ? 'tab active' : 'tab'} onClick={() => setRightTab('trace')}>
               トレース {traceCount > 0 && <span className="count">{traceCount}</span>}
+            </button>
+            <button className={rightTab === 'graph' ? 'tab active' : 'tab'} onClick={() => setRightTab('graph')}>
+              グラフ
             </button>
             <button className={rightTab === 'model' ? 'tab active' : 'tab'} onClick={() => setRightTab('model')}>
               モデル
@@ -1210,6 +1431,8 @@ export default function App() {
             />
           )}
 
+          {rightTab === 'graph' && <GraphPanel result={result} />}
+
           {rightTab === 'model' && (
             <ModelPanel
               key={cfgFile?.id || 'none'}
@@ -1227,6 +1450,8 @@ export default function App() {
                 setRightTab('model');
               }}
               onOpenText={() => { if (cfgFile) { openFile(cfgFile.id); } }}
+              evalExpr={evalExpr} setEvalExpr={setEvalExpr}
+              evalBusy={evalBusy} evalResult={evalResult} onEvaluate={onEvaluate}
             />
           )}
 
@@ -1317,6 +1542,10 @@ export default function App() {
           )}
         </section>
       </main>
+
+      {showAbout && (
+        <AboutModal info={healthInfo} health={health} onClose={() => setShowAbout(false)} />
+      )}
     </div>
   );
 }
@@ -1366,7 +1595,7 @@ function OptionsBar({
   mode, setMode, depth, setDepth, simulations, setSimulations, dfidDepth, setDfidDepth,
   seed, setSeed, coverageMin, setCoverageMin, maxSetSize, setMaxSetSize,
   checkDeadlock, setCheckDeadlock, continueOnViolation, setContinueOnViolation,
-  diffTrace, setDiffTrace, onClose,
+  diffTrace, setDiffTrace, dumpGraph, setDumpGraph, emacsMode, setEmacsMode, onClose,
 }) {
   return (
     <div className="options-bar">
@@ -1416,6 +1645,14 @@ function OptionsBar({
         <input type="checkbox" checked={diffTrace} onChange={(e) => setDiffTrace(e.target.checked)} />
         差分トレース
       </label>
+      <label className="check" title="BFS 実行時に状態グラフ（DOT）を生成します">
+        <input type="checkbox" checked={dumpGraph} onChange={(e) => setDumpGraph(e.target.checked)} disabled={mode !== 'bfs'} />
+        状態グラフを生成
+      </label>
+      <label className="check" title="Ctrl-n がブラウザに奪われる場合は Alt-n / Alt-p を使用してください">
+        <input type="checkbox" checked={emacsMode} onChange={(e) => setEmacsMode(e.target.checked)} />
+        Emacs キーバインド
+      </label>
       <div className="spacer" />
       <button className="tool" onClick={onClose}>閉じる</button>
     </div>
@@ -1446,8 +1683,65 @@ function buildTrace(result) {
   return null;
 }
 
-function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }) {
-  const trace = buildTrace(result);
+function GraphPanel({ result }) {
+  const [svg, setSvg] = useState('');
+  const [error, setError] = useState('');
+  const dot = result?.graph || '';
+
+  useEffect(() => {
+    let cancelled = false;
+    setSvg('');
+    setError('');
+    if (!dot) return;
+    (async () => {
+      try {
+        const { instance } = await import('@viz-js/viz');
+        const viz = await instance();
+        const output = viz.renderString(dot, { format: 'svg' });
+        if (!cancelled) setSvg(output);
+      } catch (err) {
+        if (!cancelled) setError(String(err?.message || err));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [dot]);
+
+  if (!result) {
+    return (
+      <div className="empty-state">
+        <div className="empty-icon info">◇</div>
+        <p>状態グラフはありません</p>
+        <small>「⚙ オプション」で「状態グラフを生成」を有効にして BFS で実行してください。</small>
+      </div>
+    );
+  }
+  if (!dot) {
+    return (
+      <div className="empty-state">
+        <div className="empty-icon info">◇</div>
+        <p>状態グラフは生成されていません</p>
+        <small>{result.graphError || '「⚙ オプション」で「状態グラフを生成」を有効にして BFS で実行してください。'}</small>
+      </div>
+    );
+  }
+  return (
+    <div className="graph-panel">
+      <div className="graph-head">
+        <span>状態グラフ（DOT / Graphviz）</span>
+        <span>{dot.length.toLocaleString()} bytes</span>
+      </div>
+      {error && <div className="graph-error">描画に失敗しました: {error}</div>}
+      {!error && !svg && <div className="graph-loading">Graphviz で描画中…</div>}
+      {!error && svg && (
+        <div className="graph-canvas">
+          <img className="graph-image" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} alt="TLC 状態グラフ" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }) {  const trace = buildTrace(result);
   if (!trace) {
     return (
       <div className="empty-state">
@@ -1555,7 +1849,10 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }
   );
 }
 
-function ModelPanel({ cfgFiles, cfgFile, model, warnings, onSelectCfg, onSave, onCreate, onOpenText }) {
+function ModelPanel({
+  cfgFiles, cfgFile, model, warnings, onSelectCfg, onSave, onCreate, onOpenText,
+  evalExpr, setEvalExpr, evalBusy, evalResult, onEvaluate,
+}) {
   const [draft, setDraft] = useState(() => model);
   const [dirty, setDirty] = useState(false);
 
@@ -1686,6 +1983,28 @@ function ModelPanel({ cfgFiles, cfgFile, model, warnings, onSelectCfg, onSave, o
         </label>
       </div>
 
+      <div className="model-section">
+        <h3>式を評価</h3>
+        <div className="eval-row">
+          <input
+            className="eval-input"
+            value={evalExpr}
+            placeholder="例: Cardinality({1, 2, 3})"
+            onChange={(e) => setEvalExpr(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onEvaluate(); } }}
+          />
+          <button className="primary" onClick={onEvaluate} disabled={evalBusy || !evalExpr.trim()}>
+            {evalBusy ? '評価中…' : '評価'}
+          </button>
+        </div>
+        {evalResult && (
+          <div className={`eval-result ${evalResult.ok ? 'ok' : 'err'}`}>
+            <pre>{evalResult.ok ? evalResult.value : evalResult.error}</pre>
+          </div>
+        )}
+        <div className="model-note">TLC の初期状態で評価します。定数に加えて状態変数も参照できます。</div>
+      </div>
+
       <div className="model-note">
         フォーム編集ではコメントと未知の設定行は保持されません。詳細な設定は「テキストで開く」を利用してください。
       </div>
@@ -1731,8 +2050,89 @@ function HistoryPanel({ runs, selected, onShow, onRerun, onRestore, onDelete, on
   );
 }
 
-function ResultCard({ result, running, status, onJump }) {
-  if (!result) {
+function AboutModal({ info, health, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const v = info?.versions;
+  const docker = info?.docker;
+  const studio = v?.studio || '0.1.0';
+  const tlaTools = v?.tlaTools;
+  const rows = [
+    ['TLA+ Pad', `v${studio}`],
+    ['TLA+ Tools', tlaTools ? `${tlaTools.implementation} (${tlaTools.release})` : '—'],
+    ['TLC build', v?.tlc || '—'],
+    ['TLA+ jar build', tlaTools?.build || '—'],
+    ['TLA+ git revision', tlaTools?.git || '—'],
+    ['Docker image', docker?.image || '—'],
+    ['Docker image ID', docker?.id || '—'],
+    ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
+    ['Server Node.js', info?.node || '—'],
+    ['API', window.location.origin + '/api'],
+  ];
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="about-modal" role="dialog" aria-modal="true" aria-label="TLA+ Pad のバージョン情報">
+        <div className="about-head">
+          <div className="logo about-logo">TLA<span>+</span></div>
+          <div>
+            <h2>TLA+ Pad</h2>
+            <p>PlusCal C-syntax / TLA+ ブラウザ IDE</p>
+          </div>
+          <button className="about-close" onClick={onClose} title="閉じる (Esc)">×</button>
+        </div>
+
+        <dl className="about-grid">
+          {rows.map(([label, value]) => (
+            <React.Fragment key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </React.Fragment>
+          ))}
+          <dt>状態</dt>
+          <dd className={health === 'ok' ? 'ok' : 'err'}>
+            {health === 'ok' ? 'Docker サンドボックス稼働中' : 'API / Docker に接続できません'}
+          </dd>
+        </dl>
+
+        <div className="about-section">
+          <h3>アプリのショートカット</h3>
+          <dl className="shortcut-grid">
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd></dt><dd>検証実行（TLC）</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>Space</kbd></dt><dd>コード補完を起動</dd>
+            <dt><kbd>F12</kbd></dt><dd>定義へジャンプ</dd>
+            <dt><kbd>Shift</kbd> + <kbd>F12</kbd></dt><dd>参照検索</dd>
+            <dt><kbd>F2</kbd></dt><dd>シンボル名を変更</dd>
+            <dt><kbd>Ctrl</kbd> + クリック</dt><dd>定義へジャンプ</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>/</kbd></dt><dd>コメント切替</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>[</kbd></dt><dd>折りたたみ</dd>
+            <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>]</kbd></dt><dd>折りたたみ解除</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>F</kbd></dt><dd>エディタ内検索</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd></dt><dd>元に戻す</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>やり直し</dd>
+            <dt><kbd>Tab</kbd></dt><dd>インデント</dd>
+            <dt><kbd>Esc</kbd></dt><dd>補完・検索を閉じる</dd>
+          </dl>
+        </div>
+
+        <div className="about-keys">
+          <b>Emacs キーバインド</b>
+          <span>Ctrl-p/n 移動 · Ctrl-k 行 kill · Ctrl-y yank · Ctrl-v ページ送り · Ctrl-a/e 行頭/行末 · Ctrl-w 範囲 kill · Ctrl-d/h 削除</span>
+          <span>上下移動の代替: Alt-p / Alt-n</span>
+        </div>
+        <div className="about-note">
+          キーバインドは「⚙ オプション」から無効化できます。Java は Docker コンテナ内でのみ実行されます。
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResultCard({ result, running, status, onJump }) {  if (!result) {
     return (
       <div className="result-card idle">
         <div className="rc-title">{running ? 'TLC を実行しています…' : '準備完了'}</div>

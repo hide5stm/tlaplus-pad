@@ -18,6 +18,17 @@ export async function lintWorkspace(files, main) {
   return res.json();
 }
 
+export async function evaluate({ files, main, cfg, expression }) {
+  const res = await fetch('/api/eval', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ files, main, cfg, expression }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 /**
  * Stream TLC execution events. Returns a function that aborts the run.
  * onEvent receives { type: 'status'|'log'|'translated'|'result', ... }.

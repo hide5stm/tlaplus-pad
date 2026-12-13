@@ -20,6 +20,7 @@ export function normalizeOptions(input = {}) {
     checkDeadlock: input.checkDeadlock !== false,
     continueOnViolation: Boolean(input.continueOnViolation),
     diffTrace: Boolean(input.diffTrace),
+    dumpGraph: Boolean(input.dumpGraph),
   };
 }
 
@@ -40,6 +41,9 @@ export function buildTlcArgs(options, cfgName, specName, traceName = 'trace.json
   if (options.diffTrace) args.push('-difftrace');
   if (options.maxSetSize > 0) args.push('-maxSetSize', String(options.maxSetSize));
   if (options.mode !== 'simulate') args.push('-dumpTrace', 'json', traceName);
+  if (options.dumpGraph && options.mode === 'bfs') {
+    args.push('-dump', 'dot,colorize,actionlabels', 'graph.dot');
+  }
 
   args.push(specName);
   return args;
