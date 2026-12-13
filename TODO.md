@@ -24,6 +24,8 @@
 - [x] #14 CodeQL と SBOM 自動添付ワークフロー
 - [x] バージョン 0.2.3 / タグ / Release
 
+Issues #9〜#14 は v0.2.3 でクローズ済みです。
+
 ## Backlog
 
 - Docker socket を完全に排除する構成（rootless Docker / dedicated runner / socket-free mode）
