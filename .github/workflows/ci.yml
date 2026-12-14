@@ -95,3 +95,56 @@ jobs:
         run: docker compose logs pad
       - if: always()
         run: docker compose down
+
+  rootless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_URL: http://127.0.0.1:8787/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Start rootless Docker
+        uses: ScribeMD/rootless-docker@6bd157a512c2fafa4e0243a8aa87d964eb890886 # 0.2.2
+      - name: Show Docker mode
+        run: |
+          docker context ls
+          docker info --format '{{json .SecurityOptions}}'
+          docker info --format 'cgroup={{.CgroupVersion}}/{{.CgroupDriver}}'
+          echo "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}"
+          ls -l "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" || true
+      - run: npm ci
+      - run: rm -f .env
+      - run: npm run docker:up
+      - name: Wait for Pad
+        run: |
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8787/api/health && break
+            sleep 2
+          done
+      - run: node scripts/rootless-check.mjs
+      - run: node scripts/compose-smoke.mjs
+      - run: npm run test:e2e
+      - if: failure()
+        run: |
+          echo '--- env'
+          cat .env || true
+          echo '--- contexts'
+          docker context ls || true
+          echo '--- docker info'
+          docker info || true
+          echo '--- compose ps'
+          docker compose ps || true
+          echo '--- compose logs'
+          docker compose logs pad || true
+          echo '--- containers'
+          docker ps -a || true
+          echo '--- runtime dir'
+          ls -l "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" || true
+          echo '--- runtime files'
+          find runtime -maxdepth 2 -ls 2>/dev/null | head -80 || true
+      - if: always()
+        run: docker compose down

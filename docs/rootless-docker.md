@@ -71,6 +71,35 @@ docker info --format '{{json .SecurityOptions}}'
 npm run docker:up
 ```
 
+## CI coverage
+
+The `rootless` job in `.github/workflows/ci.yml` starts rootless Docker on a
+GitHub-hosted runner with
+[`ScribeMD/rootless-docker`](https://github.com/ScribeMD/rootless-docker)
+(pinned by commit SHA), then runs the complete Compose flow:
+
+1. `docker info` reports rootless mode and a cgroup version.
+2. `npm run docker:up` detects rootless Docker and writes `.env` with
+   `PAD_UID=0`, `PAD_GID=0`, and the rootless socket path.
+3. `scripts/rootless-check.mjs` confirms both Docker and `/api/health`
+   report rootless mode.
+4. `scripts/compose-smoke.mjs` runs a TLC verification through socket-proxy.
+5. The full Playwright E2E suite runs against the rootless Compose stack.
+
+On failure the job prints `.env`, Docker contexts, `docker info`, Compose
+status/logs, container state, the rootless runtime directory, and recent
+`runtime/` files. The job has a 20-minute timeout and tears down the stack
+with `docker compose down` in an `always()` step.
+
+Run the same checks locally with a rootless daemon:
+
+```bash
+npm run docker:up
+node scripts/rootless-check.mjs
+node scripts/compose-smoke.mjs
+APP_URL=http://127.0.0.1:8787/ npm run test:e2e
+```
+
 ## Limitations
 
 - Rootless cgroup resource limits depend on systemd delegation. If `--memory`

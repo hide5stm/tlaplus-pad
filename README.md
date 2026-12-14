@@ -128,7 +128,7 @@ export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
 npm run docker:up
 ```
 
-詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。
+詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。CI でも rootless Docker を起動し、socket-proxy 経由の Compose smoke test と E2E 93 項目を実行しています。
 
 **注意:** `socket-proxy` は Docker API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
 
