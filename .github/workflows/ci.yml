@@ -107,8 +107,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Allow unprivileged user namespaces (Ubuntu 24.04)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Start rootless Docker
         uses: ScribeMD/rootless-docker@6bd157a512c2fafa4e0243a8aa87d964eb890886 # 0.2.2
+      - name: Rootless setup diagnostics
+        if: failure()
+        run: |
+          journalctl -n 80 --no-pager --user --unit docker.service || true
+          ls -la ~/.local/share/docker 2>/dev/null || true
+          ls -la "${XDG_RUNTIME_DIR:-$HOME/.docker/run}" || true
       - name: Show Docker mode
         run: |
           docker context ls
