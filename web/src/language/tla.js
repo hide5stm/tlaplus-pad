@@ -1,4 +1,5 @@
 import { StreamLanguage } from '@codemirror/language';
+import { visibleBindings } from '../scopes.js';
 
 // ---------------------------------------------------------------------------
 // Tokenizer (highlighting)
@@ -270,8 +271,32 @@ export function makeTlaCompletionSource(getContext) {
       options.push(opt);
     };
 
-    // Local identifiers first (highest value for everyday editing)
-    for (const opt of specIdentifiers(context.state.doc).values()) push(opt);
+    // Lexical scope first: parameters, LET definitions and bound variables.
+    for (const binding of visibleBindings(ws.scopes || [], context.pos)) {
+      push({
+        label: binding.name,
+        type: binding.kind === 'operator' ? 'function' : 'variable',
+        detail: `スコープ内 · ${binding.kind}`,
+        boost: 4,
+      });
+    }
+
+    // Definitions from the current file (cheap path for very large files).
+    for (const symbol of ws.fileSymbols || []) {
+      if (options.length >= 500) break;
+      push({
+        label: symbol.name,
+        type: symbol.kind === 'operator' ? 'function' : 'variable',
+        detail: `このファイル · ${symbol.kind}`,
+        boost: 2,
+      });
+    }
+
+    // Full-text identifiers make editing tolerant of incomplete definitions.
+    // Skip the whole-document scan for very large files.
+    if (text.length <= 300_000) {
+      for (const opt of specIdentifiers(context.state.doc).values()) push(opt);
+    }
 
     // Symbols defined in other workspace modules
     for (const s of ws.symbols || []) {

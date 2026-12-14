@@ -586,6 +586,32 @@ button.tool:hover:not(:disabled) { color: var(--text); background: var(--panel-3
   margin-bottom: 8px;
 }
 .outline-count { font-family: var(--mono); }
+.outline-tools { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.outline-search {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 7px;
+}
+.outline-search:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.outline-group { margin-bottom: 8px; }
+.outline-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted-2);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2px;
+}
+.outline-group-head span:last-child { margin-left: auto; }
+.outline-file { font-family: var(--mono); font-size: 10px; color: var(--muted-2); }
 
 .outline-item {
   display: flex;
@@ -1262,6 +1288,96 @@ button.tool.on { color: var(--text); border-color: var(--accent); background: #1
   line-height: 1.5;
 }
 .about-note { margin-top: 10px; font-size: 11.5px; color: var(--muted-2); line-height: 1.6; }
+
+/* ---------------- command palette / keybindings ---------------- */
+
+.command-backdrop { align-items: start; padding-top: 12vh; }
+.command-palette {
+  width: min(680px, calc(100vw - 32px));
+  background: #10161f;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+  overflow: hidden;
+}
+.command-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #0b1018;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  padding: 12px 14px;
+  outline: none;
+}
+.command-list { max-height: 52vh; overflow: auto; padding: 5px; }
+.command-empty { padding: 16px; text-align: center; color: var(--muted-2); font-size: 12px; }
+.command-item {
+  display: grid;
+  grid-template-columns: 84px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: var(--text);
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+.command-item:hover:not(:disabled), .command-item.active { background: #1b2a40; }
+.command-group { font-family: var(--mono); font-size: 10px; color: var(--muted-2); }
+.command-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted-2);
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.command-foot {
+  display: flex;
+  gap: 14px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-2);
+  font-size: 10.5px;
+}
+.keybindings-modal {
+  width: min(560px, calc(100vw - 32px));
+  background: #10161f;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+}
+.keybinding-grid { display: flex; flex-direction: column; gap: 7px; }
+.keybinding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.keybinding-row select {
+  background: var(--panel-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  min-width: 190px;
+}
+.keybinding-note { margin-top: 12px; font-size: 11.5px; color: var(--muted-2); line-height: 1.6; }
+.keybinding-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.keybinding-actions .spacer { flex: 1; }
 
 /* ---------------- state graph ---------------- */
 

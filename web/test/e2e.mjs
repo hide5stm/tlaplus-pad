@@ -552,6 +552,108 @@ const outlineText = await page.locator('.outline').innerText();
 check('アウトラインにシンボルが表示される', /Twice|Double/.test(outlineText), outlineText.split('\n').slice(0, 5).join(' | '));
 await page.screenshot({ path: OUT + 'shot-outline.png' });
 
+// --- 8b. scoped navigation / outline search / formatter / palette ---------
+const scopeTla = [
+  '---- MODULE Scope ----   ',
+  'EXTENDS Naturals',
+  '',
+  '',
+  '',
+  'VARIABLE x',
+  '',
+  'Foo(a) ==',
+  '  LET b == a + 1',
+  '  IN \\A c \\in 1..3 : b + c',
+  '',
+  'Bar(a) ==',
+  '  LET b == a + 2',
+  '  IN b + 1',
+  '',
+  '====',
+].join('\n');
+await page.locator('input[type=file]').setInputFiles({ name: 'Scope.tla', mimeType: 'text/plain', buffer: Buffer.from(scopeTla) });
+await page.waitForTimeout(700);
+await fileRow('Scope.tla').click();
+await page.waitForTimeout(500);
+
+const openPalette = async () => {
+  await page.keyboard.press('Control+Shift+P');
+  await page.waitForSelector('.command-palette', { timeout: 3000 });
+  await page.locator('.command-input').fill('定義へ');
+  await page.waitForTimeout(150);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+};
+const cursorAt = async (line, col) => {
+  await page.locator('.editor-slot:visible .cm-content').click();
+  await page.keyboard.press('Control+Home');
+  for (let i = 0; i < line - 1; i++) await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Home');
+  for (let i = 0; i < col - 1; i++) await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(150);
+};
+
+await cursorAt(14, 6);
+await openPalette();
+const shadowStatus = await page.locator('.statusbar').innerText();
+check('内側スコープの LET 定義へ移動する', /Ln 13/.test(shadowStatus), shadowStatus);
+await cursorAt(10, 22);
+await openPalette();
+const outerStatus = await page.locator('.statusbar').innerText();
+check('先に定義された LET へ移動する', /Ln 9/.test(outerStatus), outerStatus);
+await cursorAt(10, 26);
+await openPalette();
+const boundStatus = await page.locator('.run-status').innerText();
+check('量化子の束縛変数へ移動する', /c の定義へ移動/.test(boundStatus), boundStatus);
+await page.locator('.editor-slot:visible .cm-content').click();
+await page.keyboard.press('Control+Shift+F');
+await page.waitForSelector('.cm-search', { timeout: 3000 });
+check('Ctrl+Shift+F でエディタ内検索を開ける', await page.locator('.cm-search').isVisible());
+await page.keyboard.press('Escape');
+
+await page.getByRole('button', { name: 'アウトライン' }).click();
+await page.waitForTimeout(400);
+const allOutlineGroups = await page.locator('.outline-group').count();
+check('アウトラインを種類ごとにグループ化する', allOutlineGroups >= 2, `groups=${allOutlineGroups}`);
+await page.locator('.outline-search').fill('Bar');
+await page.waitForTimeout(200);
+const filteredOutline = await page.locator('.outline-item').count();
+check('アウトラインを検索で絞り込める', filteredOutline === 1, `items=${filteredOutline}`);
+await page.screenshot({ path: OUT + 'shot-outline-search.png' });
+await page.locator('.outline-search').fill('');
+
+await page.locator('.editor-slot:visible .cm-content').click();
+await page.keyboard.press('Control+Shift+P');
+await page.waitForSelector('.command-palette');
+await page.locator('.command-input').fill('整形');
+await page.waitForTimeout(150);
+await page.keyboard.press('Enter');
+await page.waitForTimeout(400);
+const formattedScope = await page.evaluate(() => {
+  const ws = JSON.parse(localStorage.getItem('tlaplus-studio.workspace.v2') || 'null');
+  return ws?.files?.find((f) => f.name === 'Scope.tla')?.content || '';
+});
+check('コマンドパレットから文書を整形できる',
+  !/[ \t]+$/m.test(formattedScope) && !/\n{3,}/.test(formattedScope), formattedScope.split('\n').slice(0, 6).join(' | '));
+
+await page.getByRole('button', { name: /オプション/ }).click();
+await page.getByRole('button', { name: 'キーバインド設定…' }).click();
+await page.waitForSelector('.keybindings-modal');
+const paletteRow = page.locator('.keybinding-row', { hasText: 'コマンドパレット' }).locator('select');
+await paletteRow.selectOption('Alt-x');
+await page.screenshot({ path: OUT + 'shot-keybindings.png' });
+await page.locator('.keybinding-actions .primary').click();
+await page.keyboard.press('Alt+x');
+await page.waitForSelector('.command-palette');
+check('キーバインドを変更してコマンドパレットを開ける', await page.locator('.command-palette').isVisible());
+await page.screenshot({ path: OUT + 'shot-command-palette.png' });
+await page.keyboard.press('Escape');
+await page.getByRole('button', { name: 'キーバインド設定…' }).click();
+await page.locator('.keybinding-row', { hasText: 'コマンドパレット' }).locator('select').selectOption('Ctrl-Shift-P');
+await page.locator('.keybinding-actions .primary').click();
+await page.getByRole('button', { name: '閉じる', exact: true }).click();
+
 // --- 9. export -------------------------------------------------------------
 const zipPromise = page.waitForEvent('download');
 await page.getByRole('button', { name: 'ZIP', exact: true }).click();

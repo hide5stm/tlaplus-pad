@@ -74,8 +74,21 @@
 - [x] 8M 状態ベンチマーク（7,997,584 states）を追加し、Pad 経由で実測
 - [x] バージョン 0.2.8 / タグ / Release
 
+## v0.2.9（対応済み）
+
+- [x] LET・量化子・CHOOSE・集合内包・関数リテラルの字句スコープを解析
+- [x] 定義ジャンプ／参照検索／F2 リネームをスコープ考慮に変更
+- [x] 補完候補でスコープ内の引数・LET 定義・束縛変数を優先
+- [x] アウトラインを種類別にグループ化し、検索と全体表示を追加
+- [x] コマンドパレット（Ctrl+Shift+P）とコマンド実行
+- [x] 空白・空行の文書整形、選択範囲整形、インデント操作
+- [x] キーバインド設定モーダルとブラウザ保存
+- [x] シンボル解析の差分キャッシュと大きいファイル向けデバウンス
+- [x] 大きいファイルでは全文補完スキャンを省略
+- [x] スコープ・整形・キーバインドのユニットテストと E2E 93 項目
+- [x] バージョン 0.2.9 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
-- [#18 Editor UX: scoped navigation, formatting, command palette](https://github.com/hide5stm/tlaplus-pad/issues/18)
 - [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
 - [#20 Use an immutable source for TLA+ Tools](https://github.com/hide5stm/tlaplus-pad/issues/20)

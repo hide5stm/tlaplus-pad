@@ -1,16 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { forceLinting } from '@codemirror/lint';
 import { zipSync, strToU8 } from 'fflate';
-import { createEditor, setDoc, goToOffset } from './editor.js';
+import {
+  createEditor, setDoc, goToOffset, formatView, indentMoreView, indentLessView,
+  toggleCommentView, openSearchView,
+} from './editor.js';
 import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
 import { localLint, lineColToOffset } from './analysis.js';
 import { translateWorkspace, lintWorkspace, verify, evaluate } from './api.js';
 import { SAMPLES } from './samples.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
+import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
 import { clearRuns, deleteRun, listRuns, saveRun } from './history.js';
 import { computeSnapshotHash, diffFileNames, diffOptions, shortHash, validateRunBundle } from './runBundle.js';
+import {
+  DEFAULT_KEYBINDINGS, KEYBINDING_COMMANDS, formatKeySpec, matchesKey, normalizeKeybindings,
+} from './keybindings.js';
 
 // Storage keys are kept as "tlaplus-studio" so existing workspaces survive.
 const LS_WS = 'tlaplus-studio.workspace.v2';
@@ -90,22 +97,27 @@ function loadWorkspace() {
   return sampleWorkspace('counter');
 }
 
+function defaultPrefs() {
+  return {
+    sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
+    mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
+    coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
+    continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
+    keybindings: { ...DEFAULT_KEYBINDINGS },
+  };
+}
+
 function loadPrefs() {
+  const defaults = defaultPrefs();
   try {
+    const saved = JSON.parse(localStorage.getItem(LS_PREFS) || '{}');
     return {
-      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
-      mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
-      coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
-      continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
-      ...JSON.parse(localStorage.getItem(LS_PREFS) || '{}'),
+      ...defaults,
+      ...saved,
+      keybindings: normalizeKeybindings(saved.keybindings),
     };
   } catch {
-    return {
-      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
-      mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
-      coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
-      continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
-    };
+    return defaults;
   }
 }
 
@@ -169,11 +181,16 @@ export default function App() {
   const [diffTrace, setDiffTrace] = useState(initialPrefs.diffTrace);
   const [dumpGraph, setDumpGraph] = useState(initialPrefs.dumpGraph);
   const [emacsMode, setEmacsMode] = useState(initialPrefs.emacsMode);
+  const [keybindings, setKeybindings] = useState(initialPrefs.keybindings);
   const [history, setHistory] = useState([]);
   const [selectedRun, setSelectedRun] = useState(null);
   const [compareIds, setCompareIds] = useState([]);
   const [runMeta, setRunMeta] = useState(null);
   const [showAbout, setShowAbout] = useState(false);
+  const [showCommands, setShowCommands] = useState(false);
+  const [showKeybindings, setShowKeybindings] = useState(false);
+  const [outlineQuery, setOutlineQuery] = useState('');
+  const [outlineScope, setOutlineScope] = useState('file');
   const [healthInfo, setHealthInfo] = useState(null);
   const [evalExpr, setEvalExpr] = useState('');
   const [evalBusy, setEvalBusy] = useState(false);
@@ -214,6 +231,25 @@ export default function App() {
   const translatedNames = Object.keys(translations);
   const translated = translations[translatedName] || '';
   const activeOutline = symbolIndex.find((x) => x.fileId === activeId)?.symbols || [];
+  const outlineSource = outlineScope === 'file'
+    ? activeOutline
+    : symbolIndex.flatMap((x) => x.symbols || []);
+  const outlineNeedle = outlineQuery.trim().toLowerCase();
+  const outlineFiltered = outlineSource.filter((s) => {
+    if (!outlineNeedle) return true;
+    return s.name.toLowerCase().includes(outlineNeedle)
+      || (KIND_LABELS[s.kind] || s.kind).toLowerCase().includes(outlineNeedle);
+  });
+  const OUTLINE_KIND_ORDER = ['module', 'algorithm', 'processVar', 'procedure', 'constant', 'variable',
+    'operator', 'theorem', 'param', 'boundVar', 'pcalVariable', 'label', 'cfg'];
+  const outlineGroups = Object.entries(outlineFiltered.reduce((groups, symbol) => {
+    (groups[symbol.kind] ||= []).push(symbol);
+    return groups;
+  }, {})).sort((a, b) => {
+    const ai = OUTLINE_KIND_ORDER.indexOf(a[0]);
+    const bi = OUTLINE_KIND_ORDER.indexOf(b[0]);
+    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+  });
   const cfgFiles = files.filter((f) => f.name.endsWith('.cfg'));
   const cfgModel = cfgFile ? parseConfig(cfgFile.content) : null;
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
@@ -223,7 +259,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.8';
+  const studioVersion = versions?.studio || '0.2.9';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -248,9 +284,10 @@ export default function App() {
     localStorage.setItem(LS_PREFS, JSON.stringify({
       sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
       coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
+      keybindings,
     }));
   }, [sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
-    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode]);
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode, keybindings]);
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -276,16 +313,18 @@ export default function App() {
   // ---- workspace symbol index (outline / go-to-definition / references) ----
   useEffect(() => {
     let cancelled = false;
+    const totalBytes = files.reduce((sum, f) => sum + f.content.length, 0);
+    const delay = totalBytes > 1_000_000 ? 1500 : totalBytes > 300_000 ? 800 : 300;
     const timer = setTimeout(async () => {
       try {
-        const index = await analyzeWorkspace(filesRef.current);
+        const index = await analyzeWorkspace(filesRef.current, symbolIndexRef.current);
         if (cancelled) return;
         symbolIndexRef.current = index;
         setSymbolIndex(index);
       } catch (err) {
         console.warn('シンボル解析に失敗しました', err);
       }
-    }, 300);
+    }, delay);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -312,9 +351,13 @@ export default function App() {
     if (!stack) return;
     const map = editorsRef.current;
 
-    const getCompletionContext = () => {
+    const getCompletionContext = (fileId) => {
       const list = filesRef.current;
+      const current = symbolIndexRef.current.find((x) => x.fileId === fileId);
       return {
+        currentFileId: fileId,
+        scopes: current?.scopes || [],
+        fileSymbols: current?.symbols || [],
         modules: list.filter((f) => f.name.endsWith('.tla')).map((f) => moduleNameOf(f.content)).filter(Boolean),
         symbols: symbolIndexRef.current.flatMap((x) => x.symbols),
       };
@@ -347,7 +390,7 @@ export default function App() {
           language: isCfg ? cfgLanguage : tlaLanguage,
           completion: isCfg
             ? cfgCompletionSource(mainSpecText)
-            : makeTlaCompletionSource(getCompletionContext),
+            : makeTlaCompletionSource(() => getCompletionContext(file.id)),
           linterSource: isCfg ? null : async (v) => {
             const text = v.state.doc.toString();
             const local = await localLint(text);
@@ -494,39 +537,97 @@ export default function App() {
     setActiveId(fileId);
   }, []);
 
+  const targetKey = (item) => item ? `${item.fileId}:${item.from}:${item.to}` : '';
+  const analysisForFile = (fileId) => symbolIndexRef.current.find((x) => x.fileId === fileId);
+  const globalSymbols = (entry, name) => (entry?.symbols || []).filter((s) =>
+    s.name === name && s.scopeDepth === 0 && s.kind !== 'param' && s.kind !== 'boundVar');
+  const pickNearest = (defs, pos) => defs
+    .filter((d) => d.from <= pos)
+    .sort((a, b) => b.from - a.from)[0] || defs[0];
+
+  const resolveDefinition = (fileId, pos, name) => {
+    const entry = analysisForFile(fileId);
+    const scoped = entry ? resolveBinding(entry.scopes, pos, name) : null;
+    if (scoped) return { target: scoped, candidates: [scoped] };
+
+    const local = globalSymbols(entry, name);
+    if (local.length > 0) {
+      const target = pickNearest(local, pos);
+      return { target, candidates: local };
+    }
+
+    const cross = [];
+    for (const item of symbolIndexRef.current) {
+      if (item.fileId === fileId) continue;
+      cross.push(...globalSymbols(item, name));
+    }
+    return { target: cross.length === 1 ? cross[0] : null, candidates: cross };
+  };
+
+  const collectReferences = (target, name) => {
+    if (!target) return [];
+    const targetId = targetKey(target);
+    const out = [];
+    const seen = new Set();
+    const add = (item) => {
+      const key = targetKey(item);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(item);
+    };
+    add(target);
+
+    for (const entry of symbolIndexRef.current) {
+      for (const ref of entry.refs || []) {
+        if (ref.name !== name) continue;
+        const scoped = resolveBinding(entry.scopes, ref.from, name);
+        if (scoped) {
+          if (targetKey(scoped) === targetId) add(ref);
+          continue;
+        }
+        if (target.scopeDepth > 0) continue;
+        if (entry.fileId === target.fileId) {
+          const local = pickNearest(globalSymbols(entry, name), ref.from);
+          if (!local || targetKey(local) === targetId) add(ref);
+          continue;
+        }
+        if (globalSymbols(entry, name).length > 0) continue;
+        add(ref);
+      }
+    }
+    return out;
+  };
+
   const goToDefinitionAt = useCallback((view, fileId, pos) => {
     const text = view.state.doc.toString();
     const w = wordAt(text, pos);
     if (!w) return;
-    const defs = symbolIndexRef.current.flatMap((x) => x.symbols.filter((s) => s.name === w.word));
-    if (defs.length === 0) {
-      setStatus({ kind: 'idle', message: `定義が見つかりません: ${w.word}` });
-      return;
-    }
-    const sameFile = defs
-      .filter((d) => d.fileId === fileId && d.from <= pos)
-      .sort((a, b) => b.from - a.from)[0];
-    if (sameFile) {
-      openFileAt(sameFile.fileId, sameFile.from);
+    const { target, candidates } = resolveDefinition(fileId, pos, w.word);
+    if (target) {
+      openFileAt(target.fileId, target.from);
       setStatus({ kind: 'ok', message: `${w.word} の定義へ移動` });
       return;
     }
-    if (defs.length === 1) {
-      openFileAt(defs[0].fileId, defs[0].from);
-      setStatus({ kind: 'ok', message: `${w.word} の定義へ移動` });
+    if (candidates.length > 1) {
+      setReferenceResult({ mode: 'def', name: w.word, items: candidates });
+      setRightTab('references');
+      setStatus({ kind: 'idle', message: `${w.word} の定義候補が ${candidates.length} 件あります` });
       return;
     }
-    setReferenceResult({ mode: 'def', name: w.word, items: defs });
-    setRightTab('references');
-    setStatus({ kind: 'idle', message: `${w.word} の定義候補が ${defs.length} 件あります` });
+    setStatus({ kind: 'idle', message: `定義が見つかりません: ${w.word}` });
   }, [openFileAt]);
 
   const findReferencesAt = useCallback((view, fileId, pos) => {
     const w = wordAt(view.state.doc.toString(), pos);
     if (!w) return;
-    const refs = symbolIndexRef.current.flatMap((x) => x.refs.filter((r) => r.name === w.word));
-    const defs = symbolIndexRef.current.flatMap((x) => x.symbols.filter((s) => s.name === w.word));
-    setReferenceResult({ mode: 'refs', name: w.word, items: refs, definitions: defs, fromFileId: fileId });
+    const { target, candidates } = resolveDefinition(fileId, pos, w.word);
+    if (!target && candidates.length === 0) {
+      setStatus({ kind: 'idle', message: `"${w.word}" の定義が見つかりません` });
+      return;
+    }
+    const refs = target ? collectReferences(target, w.word) : [];
+    const definitions = target ? [target] : candidates;
+    setReferenceResult({ mode: 'refs', name: w.word, items: refs, definitions, fromFileId: fileId });
     setRightTab('references');
     setStatus({ kind: 'idle', message: `${w.word} の参照 ${refs.length} 件` });
   }, []);
@@ -534,21 +635,17 @@ export default function App() {
   const renameSymbolAt = useCallback((view, fileId, pos) => {
     const w = wordAt(view.state.doc.toString(), pos);
     if (!w) return;
-    const positions = [];
-    const seen = new Set();
-    for (const entry of symbolIndexRef.current) {
-      for (const item of [...entry.symbols, ...entry.refs]) {
-        if (item.name !== w.word) continue;
-        const key = `${item.fileId}:${item.from}:${item.to}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        positions.push(item);
-      }
-    }
-    if (positions.length === 0) {
-      setStatus({ kind: 'idle', message: `"${w.word}" の定義が見つかりません` });
+    const { target, candidates } = resolveDefinition(fileId, pos, w.word);
+    if (!target) {
+      setStatus({
+        kind: 'idle',
+        message: candidates.length > 1
+          ? `"${w.word}" の定義が複数あります。定義候補を選択してください`
+          : `"${w.word}" の定義が見つかりません`,
+      });
       return;
     }
+    const positions = collectReferences(target, w.word);
     const newName = window.prompt(`"${w.word}" を新しい名前に変更`, w.word);
     if (!newName || newName === w.word) return;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) {
@@ -1010,16 +1107,50 @@ export default function App() {
     setStatus({ kind: 'ok', message: `生成 TLA+ の L${transition.line} へ移動` });
   }, [translations, result, runMeta, mainFile, translatedName]);
 
+  const activeEditorView = () => editorsRef.current.get(activeIdRef.current)?.view || null;
+
   useEffect(() => {
     const onKey = (e) => {
+      if (matchesKey(e, keybindings.palette)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowCommands(true);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         onRun();
+        return;
+      }
+      const view = activeEditorView();
+      if (!view || !e.target?.closest?.('.cm-editor')) return;
+      const pos = view.state.selection.main.head;
+      if (matchesKey(e, keybindings.definition)) {
+        e.preventDefault();
+        e.stopPropagation();
+        definitionRef.current?.(view, activeIdRef.current, pos);
+      } else if (matchesKey(e, keybindings.references)) {
+        e.preventDefault();
+        e.stopPropagation();
+        referencesRef.current?.(view, activeIdRef.current, pos);
+      } else if (matchesKey(e, keybindings.rename)) {
+        e.preventDefault();
+        e.stopPropagation();
+        renameRef.current?.(view, activeIdRef.current, pos);
+      } else if (matchesKey(e, keybindings.format)) {
+        e.preventDefault();
+        e.stopPropagation();
+        formatView(view);
+        setStatus({ kind: 'idle', message: '整形しました（末尾空白・空行）' });
+      } else if (matchesKey(e, keybindings.search)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openSearchView(view);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onRun]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onRun, keybindings]);
 
   useEffect(() => {
     const move = (e) => {
@@ -1346,6 +1477,45 @@ export default function App() {
     }
   };
 
+  const withActiveEditor = (fn) => {
+    const view = activeEditorView();
+    if (!view) {
+      setStatus({ kind: 'idle', message: 'アクティブなエディタがありません' });
+      return;
+    }
+    fn(view, activeIdRef.current);
+  };
+
+  const paletteCommands = [
+    { id: 'run', group: '実行', label: '検証実行', hint: 'Ctrl+Enter', run: onRun, disabled: running },
+    { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
+    { id: 'lint', group: '実行', label: 'SANY Lint', run: onLint, disabled: !!busy || running },
+    { id: 'format-doc', group: '編集', label: 'ドキュメントを整形（空白・空行）', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました（末尾空白・空行）' }); }) },
+    { id: 'format-selection', group: '編集', label: '選択範囲を整形', run: () => withActiveEditor((view) => { formatView(view, { selectionOnly: true }); setStatus({ kind: 'idle', message: '選択範囲を整形しました' }); }) },
+    { id: 'indent-more', group: '編集', label: 'インデントを増やす', run: () => withActiveEditor((view) => indentMoreView(view)) },
+    { id: 'indent-less', group: '編集', label: 'インデントを減らす', run: () => withActiveEditor((view) => indentLessView(view)) },
+    { id: 'comment', group: '編集', label: '行コメントを切り替え', hint: 'Ctrl+/', run: () => withActiveEditor((view) => toggleCommentView(view)) },
+    { id: 'search', group: '編集', label: 'エディタ内検索', hint: formatKeySpec(keybindings.search), run: () => withActiveEditor((view) => openSearchView(view)) },
+    { id: 'definition', group: 'ナビゲーション', label: '定義へ移動', hint: formatKeySpec(keybindings.definition), run: () => withActiveEditor((view, fileId) => definitionRef.current?.(view, fileId, view.state.selection.main.head)) },
+    { id: 'references', group: 'ナビゲーション', label: '参照を検索', hint: formatKeySpec(keybindings.references), run: () => withActiveEditor((view, fileId) => referencesRef.current?.(view, fileId, view.state.selection.main.head)) },
+    { id: 'rename', group: 'ナビゲーション', label: 'シンボル名を変更', hint: formatKeySpec(keybindings.rename), run: () => withActiveEditor((view, fileId) => renameRef.current?.(view, fileId, view.state.selection.main.head)) },
+    { id: 'outline', group: '表示', label: 'アウトラインを開く', run: () => setRightTab('outline') },
+    { id: 'references-tab', group: '表示', label: '参照パネルを開く', run: () => setRightTab('references') },
+    { id: 'result', group: '表示', label: '結果タブを開く', run: () => setRightTab('result') },
+    { id: 'trace', group: '表示', label: 'トレースタブを開く', run: () => setRightTab('trace') },
+    { id: 'graph', group: '表示', label: 'グラフタブを開く', run: () => setRightTab('graph') },
+    { id: 'model', group: '表示', label: 'モデルタブを開く', run: () => setRightTab('model') },
+    { id: 'history', group: '表示', label: '実行履歴を開く', run: () => setRightTab('history') },
+    { id: 'translated', group: '表示', label: '生成 TLA+ を開く', run: () => setRightTab('translated') },
+    { id: 'diagnostics', group: '表示', label: '診断を開く', run: () => setRightTab('diagnostics') },
+    { id: 'export-file', group: 'ファイル', label: '現在のファイルをエクスポート', run: () => exportFile(activeId) },
+    { id: 'export-zip', group: 'ファイル', label: 'ワークスペースを ZIP エクスポート', run: exportZip },
+    { id: 'copy-translated', group: 'ファイル', label: '生成 TLA+ をコピー', run: copyTranslated, disabled: !translated },
+    { id: 'options', group: '設定', label: 'TLC オプションを開く', run: () => setShowOptions(true) },
+    { id: 'keybindings', group: '設定', label: 'キーバインド設定を開く', run: () => setShowKeybindings(true) },
+    { id: 'about', group: '設定', label: 'バージョン情報（About）', run: () => setShowAbout(true) },
+  ];
+
   return (
     <div className="app">
       <header className="topbar">
@@ -1431,6 +1601,9 @@ export default function App() {
         >
           ⚙ オプション
         </button>
+        <button className="tool" onClick={() => setShowCommands(true)} title={`コマンドパレット (${formatKeySpec(keybindings.palette)})`}>
+          ⌘ コマンド
+        </button>
         <div className={`run-status ${status.kind}`} title={status.message}>
           <i /> <span>{status.message}</span>
         </div>
@@ -1453,6 +1626,7 @@ export default function App() {
           diffTrace={diffTrace} setDiffTrace={setDiffTrace}
           dumpGraph={dumpGraph} setDumpGraph={setDumpGraph}
           emacsMode={emacsMode} setEmacsMode={setEmacsMode}
+          onOpenKeybindings={() => setShowKeybindings(true)}
           onClose={() => setShowOptions(false)}
         />
       )}
@@ -1718,21 +1892,39 @@ export default function App() {
           {rightTab === 'outline' && (
             <div className="outline">
               <div className="outline-head">
-                <span>{activeFile?.name || '—'} のシンボル</span>
-                <span className="outline-count">{activeOutline.length}</span>
+                <span>{outlineScope === 'file' ? `${activeFile?.name || '—'} のシンボル` : 'ワークスペースのシンボル'}</span>
+                <span className="outline-count">{outlineFiltered.length} / {outlineSource.length}</span>
               </div>
-              {activeOutline.length === 0 ? (
+              <div className="outline-tools">
+                <input
+                  className="outline-search"
+                  value={outlineQuery}
+                  placeholder="シンボルを検索…"
+                  onChange={(e) => setOutlineQuery(e.target.value)}
+                />
+                <button className={`tool ${outlineScope === 'file' ? 'on' : ''}`} onClick={() => setOutlineScope('file')}>ファイル</button>
+                <button className={`tool ${outlineScope === 'all' ? 'on' : ''}`} onClick={() => setOutlineScope('all')}>全体</button>
+              </div>
+              {outlineFiltered.length === 0 ? (
                 <div className="empty-state compact">
-                  <p>シンボルがありません</p>
+                  <p>{outlineSource.length === 0 ? 'シンボルがありません' : '一致するシンボルがありません'}</p>
                   <small>TLA+ / PlusCal の定義がここに一覧表示されます。</small>
                 </div>
               ) : (
-                activeOutline.map((s, i) => (
-                  <button key={i} className="outline-item" onClick={() => openFileAt(s.fileId, s.from)}>
-                    <span className={`kind kind-${s.kind}`}>{KIND_LABELS[s.kind] || s.kind}</span>
-                    <span className="outline-name">{s.name}</span>
-                    <span className="outline-line">L{s.line}</span>
-                  </button>
+                outlineGroups.map(([kind, symbols]) => (
+                  <div key={kind} className="outline-group">
+                    <div className="outline-group-head">
+                      <span className={`kind kind-${kind}`}>{KIND_LABELS[kind] || kind}</span>
+                      <span>{symbols.length}</span>
+                    </div>
+                    {symbols.map((s) => (
+                      <button key={`${s.fileId}:${s.from}`} className="outline-item" onClick={() => openFileAt(s.fileId, s.from)}>
+                        <span className="outline-name">{s.name}</span>
+                        {s.fileId !== activeId && <span className="outline-file">{s.fileName}</span>}
+                        <span className="outline-line">L{s.line}</span>
+                      </button>
+                    ))}
+                  </div>
                 ))
               )}
             </div>
@@ -1747,6 +1939,17 @@ export default function App() {
         </section>
       </main>
 
+      {showCommands && (
+        <CommandPalette commands={paletteCommands} onClose={() => setShowCommands(false)} />
+      )}
+      {showKeybindings && (
+        <KeybindingsModal
+          bindings={keybindings}
+          onChange={(id, value) => setKeybindings((prev) => normalizeKeybindings({ ...prev, [id]: value }))}
+          onReset={() => setKeybindings({ ...DEFAULT_KEYBINDINGS })}
+          onClose={() => setShowKeybindings(false)}
+        />
+      )}
       {showAbout && (
         <AboutModal info={healthInfo} health={health} onClose={() => setShowAbout(false)} />
       )}
@@ -1800,7 +2003,8 @@ function OptionsBar({
   seed, setSeed, coverageMin, setCoverageMin, maxSetSize, setMaxSetSize,
   diskMb, setDiskMb, limits, onPreset,
   checkDeadlock, setCheckDeadlock, continueOnViolation, setContinueOnViolation,
-  diffTrace, setDiffTrace, dumpGraph, setDumpGraph, emacsMode, setEmacsMode, onClose,
+  diffTrace, setDiffTrace, dumpGraph, setDumpGraph, emacsMode, setEmacsMode,
+  onOpenKeybindings, onClose,
 }) {
   const maxMemory = limits?.maxMemoryMb || 8192;
   const maxTimeout = limits?.maxTimeoutSec || 3600;
@@ -1890,6 +2094,7 @@ function OptionsBar({
         上限: heap {maxMemory}MB · timeout {maxTimeout}s · disk {maxDisk}MB · trace {maxTraceStates.toLocaleString()} 状態
       </span>
       <div className="spacer" />
+      <button className="tool" onClick={onOpenKeybindings}>キーバインド設定…</button>
       <button className="tool" onClick={onClose}>閉じる</button>
     </div>
   );
@@ -2546,6 +2751,120 @@ function HistoryPanel({
   );
 }
 
+function CommandPalette({ commands, onClose }) {
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const inputRef = useRef(null);
+  const filtered = commands.filter((cmd) => {
+    if (cmd.disabled) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${cmd.group} ${cmd.label} ${cmd.hint || ''}`.toLowerCase().includes(q);
+  });
+
+  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => { setActive(0); }, [query]);
+  useEffect(() => {
+    if (active >= filtered.length) setActive(Math.max(0, filtered.length - 1));
+  }, [filtered.length, active]);
+
+  const execute = (cmd) => {
+    if (!cmd) return;
+    onClose();
+    requestAnimationFrame(() => cmd.run());
+  };
+
+  return (
+    <div className="modal-backdrop command-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="command-palette" role="dialog" aria-modal="true" aria-label="コマンドパレット">
+        <input
+          ref={inputRef}
+          className="command-input"
+          value={query}
+          placeholder="コマンドを検索…"
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+            else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((i) => Math.min(filtered.length - 1, i + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((i) => Math.max(0, i - 1));
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              execute(filtered[active]);
+            }
+          }}
+        />
+        <div className="command-list">
+          {filtered.length === 0 && <div className="command-empty">一致するコマンドはありません</div>}
+          {filtered.map((cmd, i) => (
+            <button
+              key={cmd.id}
+              className={`command-item ${i === active ? 'active' : ''}`}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => execute(cmd)}
+            >
+              <span className="command-group">{cmd.group}</span>
+              <span className="command-label">{cmd.label}</span>
+              {cmd.hint && <kbd className="command-hint">{cmd.hint}</kbd>}
+            </button>
+          ))}
+        </div>
+        <div className="command-foot">
+          <span>↑↓ 選択</span><span>Enter 実行</span><span>Esc 閉じる</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KeybindingsModal({ bindings, onChange, onReset, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="keybindings-modal" role="dialog" aria-modal="true" aria-label="キーバインド設定">
+        <div className="about-head">
+          <div>
+            <h2>キーバインド</h2>
+            <p>エディタにフォーカスがあるときに有効です</p>
+          </div>
+          <button className="about-close" onClick={onClose} title="閉じる (Esc)">×</button>
+        </div>
+        <div className="keybinding-grid">
+          {KEYBINDING_COMMANDS.map((command) => (
+            <label key={command.id} className="keybinding-row">
+              <span>{command.label}</span>
+              <select
+                value={bindings[command.id]}
+                onChange={(e) => onChange(command.id, e.target.value)}
+              >
+                {command.options.map((option) => (
+                  <option key={option} value={option}>{formatKeySpec(option)}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <div className="keybinding-note">
+          コマンドパレットからいつでも実行できます。設定はこのブラウザに保存されます。
+        </div>
+        <div className="keybinding-actions">
+          <button className="tool" onClick={onReset}>既定に戻す</button>
+          <div className="spacer" />
+          <button className="primary" onClick={onClose}>閉じる</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AboutModal({ info, health, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -2556,7 +2875,7 @@ function AboutModal({ info, health, onClose }) {
   const v = info?.versions;
   const docker = info?.docker;
   const limits = info?.limits;
-  const studio = v?.studio || '0.2.8';
+  const studio = v?.studio || '0.2.9';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2607,6 +2926,8 @@ function AboutModal({ info, health, onClose }) {
           <h3>アプリのショートカット</h3>
           <dl className="shortcut-grid">
             <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd></dt><dd>検証実行（TLC）</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>コマンドパレット</dd>
+            <dt><kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>F</kbd></dt><dd>ドキュメント整形</dd>
             <dt><kbd>Ctrl</kbd> + <kbd>Space</kbd></dt><dd>コード補完を起動</dd>
             <dt><kbd>F12</kbd></dt><dd>定義へジャンプ</dd>
             <dt><kbd>Shift</kbd> + <kbd>F12</kbd></dt><dd>参照検索</dd>
@@ -2615,7 +2936,7 @@ function AboutModal({ info, health, onClose }) {
             <dt><kbd>Ctrl/Cmd</kbd> + <kbd>/</kbd></dt><dd>コメント切替</dd>
             <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>[</kbd></dt><dd>折りたたみ</dd>
             <dt><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>]</kbd></dt><dd>折りたたみ解除</dd>
-            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>F</kbd></dt><dd>エディタ内検索</dd>
+            <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd></dt><dd>エディタ内検索</dd>
             <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd></dt><dd>元に戻す</dd>
             <dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>やり直し</dd>
             <dt><kbd>Tab</kbd></dt><dd>インデント</dd>
@@ -2629,7 +2950,8 @@ function AboutModal({ info, health, onClose }) {
           <span>上下移動の代替: Alt-p / Alt-n</span>
         </div>
         <div className="about-note">
-          キーバインドは「⚙ オプション」から無効化できます。Java は Docker コンテナ内でのみ実行されます。
+          キーバインドは「⚙ オプション → キーバインド設定…」で変更できます。Emacs キーバインドは無効化できます。
+          Java は Docker コンテナ内でのみ実行されます。
         </div>
       </div>
     </div>

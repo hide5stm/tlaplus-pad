@@ -2,13 +2,14 @@ import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightSp
   drawSelection, dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine,
   hoverTooltip } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { defaultKeymap, history, historyKeymap, indentWithTab, toggleLineComment } from '@codemirror/commands';
-import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { defaultKeymap, history, historyKeymap, indentMore, indentLess, indentWithTab, toggleLineComment } from '@codemirror/commands';
+import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { lintGutter, lintKeymap, linter } from '@codemirror/lint';
 import { tags } from '@lezer/highlight';
 import { hoverForWord } from './language/tla.js';
+import { formatTlaText } from './format.js';
 import { emacs } from '@tlaplus-pad/emacs-codemirror';
 import { autocompleteAdapter } from '@tlaplus-pad/emacs-codemirror/autocomplete';
 
@@ -113,9 +114,6 @@ export function createEditor({
     EditorView.lineWrapping,
     emacs({ enabled: emacsEnabled ?? true, completion: autocompleteAdapter }),
     keymap.of([
-      ...(onDefinition ? [{ key: 'F12', run: (view) => { onDefinition(view, view.state.selection.main.head); return true; } }] : []),
-      ...(onReferences ? [{ key: 'Shift-F12', run: (view) => { onReferences(view, view.state.selection.main.head); return true; } }] : []),
-      ...(onRename ? [{ key: 'F2', run: (view) => { onRename(view, view.state.selection.main.head); return true; } }] : []),
       { key: 'Mod-/', run: toggleLineComment, preventDefault: true },
       ...foldKeymap,
       ...closeBracketsKeymap,
@@ -190,4 +188,46 @@ export function goToOffset(view, offset) {
   const pos = Math.max(0, Math.min(offset, view.state.doc.length));
   view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
   view.focus();
+}
+
+export function formatView(view, { selectionOnly = false } = {}) {
+  if (!view) return false;
+  const { from, to } = view.state.selection.main;
+  const selected = selectionOnly && to > from;
+  const source = selected ? view.state.sliceDoc(from, to) : view.state.doc.toString();
+  const formatted = formatTlaText(source, { ensureFinalNewline: !selected });
+  if (formatted === source) return true;
+  view.dispatch({
+    changes: selected ? { from, to, insert: formatted } : { from: 0, to: view.state.doc.length, insert: formatted },
+    scrollIntoView: true,
+  });
+  view.focus();
+  return true;
+}
+
+export function indentMoreView(view) {
+  if (!view) return false;
+  indentMore(view);
+  view.focus();
+  return true;
+}
+
+export function indentLessView(view) {
+  if (!view) return false;
+  indentLess(view);
+  view.focus();
+  return true;
+}
+
+export function toggleCommentView(view) {
+  if (!view) return false;
+  toggleLineComment(view);
+  view.focus();
+  return true;
+}
+
+export function openSearchView(view) {
+  if (!view) return false;
+  openSearchPanel(view);
+  return true;
 }

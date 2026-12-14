@@ -1,5 +1,14 @@
 import { getParser } from './analysis.js';
 
+function textSignature(text) {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
+}
+
 function lineStarts(text) {
   const starts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1);
@@ -37,28 +46,46 @@ export async function analyzeTlaFile(fileId, fileName, text) {
   const starts = lineStarts(text);
   const symbols = [];
   const refs = [];
+  const scopes = [];
   const defKeys = new Set();
   const refKeys = new Set();
 
   const keyOf = (node) => `${node.startIndex}:${node.endIndex}`;
 
-  const addSymbol = (node, kind) => {
-    if (!node || node.type !== 'identifier') return;
-    const key = keyOf(node);
-    if (defKeys.has(key)) return;
-    defKeys.add(key);
+  const symbolInfo = (node, kind, scopeDepth = 0) => {
     const p = posOf(starts, node.startIndex);
-    symbols.push({
+    return {
       fileId,
       fileName,
       name: node.text,
       kind,
+      scopeDepth,
       from: node.startIndex,
       to: node.endIndex,
       line: p.line,
       col: p.col,
-    });
+    };
   };
+
+  const addSymbol = (node, kind, scopeDepth = 0) => {
+    if (!node || node.type !== 'identifier') return null;
+    const key = keyOf(node);
+    if (defKeys.has(key)) return null;
+    defKeys.add(key);
+    const info = symbolInfo(node, kind, scopeDepth);
+    symbols.push(info);
+    return info;
+  };
+
+  const addScope = (from, to, bindings) => {
+    if (!bindings || bindings.length === 0 || from >= to) return;
+    scopes.push({ from, to, bindings });
+  };
+
+  const boundInfos = (node, scopeDepth) => node.namedChildren
+    .filter((c) => c.type === 'quantifier_bound')
+    .flatMap((bound) => bound.namedChildren.filter((c) => c.type === 'identifier'))
+    .map((id) => symbolInfo(id, 'boundVar', scopeDepth));
 
   const addRef = (node, kind = 'ref') => {
     if (!node) return;
@@ -80,7 +107,7 @@ export async function analyzeTlaFile(fileId, fileName, text) {
     });
   };
 
-  const visit = (node) => {
+  const visit = (node, depth = 0) => {
     switch (node.type) {
       case 'module': {
         addSymbol(node.childForFieldName('name'), 'module');
@@ -100,12 +127,53 @@ export async function analyzeTlaFile(fileId, fileName, text) {
       }
       case 'operator_definition': {
         const name = node.childForFieldName('name');
-        addSymbol(name, 'operator');
+        addSymbol(name, 'operator', depth);
         const eq = node.namedChildren.find((c) => c.type === 'def_eq');
+        const params = [];
         for (const c of node.namedChildren) {
           if (c === name || c === eq) continue;
-          if (c.type === 'identifier' && (!eq || c.startIndex < eq.startIndex)) addSymbol(c, 'param');
+          if (c.type === 'identifier' && (!eq || c.startIndex < eq.startIndex)) {
+            const info = addSymbol(c, 'param', depth);
+            if (info) params.push(info);
+          }
         }
+        if (eq) addScope(eq.endIndex, node.endIndex, params);
+        break;
+      }
+      case 'let_in': {
+        const bindings = node.namedChildren
+          .filter((c) => c.type === 'operator_definition')
+          .map((c) => c.childForFieldName('name'))
+          .filter((c) => c && c.type === 'identifier')
+          .map((c) => symbolInfo(c, 'operator', depth + 1));
+        addScope(node.startIndex, node.endIndex, bindings);
+        break;
+      }
+      case 'bounded_quantification':
+      case 'unbounded_quantification': {
+        const bindings = boundInfos(node, depth + 1);
+        const body = node.namedChildren[node.namedChildren.length - 1];
+        if (body) addScope(body.startIndex, node.endIndex, bindings);
+        break;
+      }
+      case 'choose': {
+        const bound = node.namedChildren.find((c) => c.type === 'identifier');
+        const body = node.namedChildren[node.namedChildren.length - 1];
+        if (bound && body) addScope(body.startIndex, node.endIndex, [symbolInfo(bound, 'boundVar', depth + 1)]);
+        break;
+      }
+      case 'set_filter':
+      case 'function_literal': {
+        const bindings = boundInfos(node, depth + 1);
+        const body = node.namedChildren[node.namedChildren.length - 1];
+        if (body) addScope(body.startIndex, node.endIndex, bindings);
+        break;
+      }
+      case 'set_map': {
+        const bindings = boundInfos(node, depth + 1);
+        const bound = node.namedChildren.find((c) => c.type === 'quantifier_bound');
+        const body = node.namedChildren[0];
+        if (bound && body) addScope(node.startIndex, bound.startIndex, bindings);
         break;
       }
       case 'theorem':
@@ -116,31 +184,31 @@ export async function analyzeTlaFile(fileId, fileName, text) {
         break;
       }
       case 'pcal_algorithm': {
-        addSymbol(node.childForFieldName('name'), 'algorithm');
+        addSymbol(node.childForFieldName('name'), 'algorithm', depth);
         break;
       }
       case 'pcal_process': {
-        addSymbol(node.childForFieldName('name'), 'processVar');
+        addSymbol(node.childForFieldName('name'), 'processVar', depth);
         break;
       }
       case 'pcal_proc_decl': {
-        addSymbol(node.childForFieldName('name'), 'procedure');
+        addSymbol(node.childForFieldName('name'), 'procedure', depth);
         for (const c of node.namedChildren) {
           if (c.type !== 'pcal_proc_var_decl') continue;
-          for (const d of c.namedChildren) if (d.type === 'identifier') addSymbol(d, 'param');
+          for (const d of c.namedChildren) if (d.type === 'identifier') addSymbol(d, 'param', depth);
         }
         break;
       }
       case 'pcal_var_decl': {
-        addSymbol(node.namedChildren.find((c) => c.type === 'identifier'), 'pcalVariable');
+        addSymbol(node.namedChildren.find((c) => c.type === 'identifier'), 'pcalVariable', depth);
         break;
       }
       case 'pcal_with': {
-        addSymbol(node.namedChildren.find((c) => c.type === 'identifier'), 'boundVar');
+        addSymbol(node.namedChildren.find((c) => c.type === 'identifier'), 'boundVar', depth);
         break;
       }
       case 'pcal_algorithm_body': {
-        addSymbol(node.childForFieldName('label'), 'label');
+        addSymbol(node.childForFieldName('label'), 'label', depth);
         break;
       }
       case 'pcal_goto': {
@@ -158,7 +226,8 @@ export async function analyzeTlaFile(fileId, fileName, text) {
       default:
         break;
     }
-    for (const child of node.namedChildren) visit(child);
+    const childDepth = (node.type === 'operator_definition' || node.type === 'let_in') ? depth + 1 : depth;
+    for (const child of node.namedChildren) visit(child, childDepth);
   };
 
   try {
@@ -180,7 +249,12 @@ export async function analyzeTlaFile(fileId, fileName, text) {
     uniqueSymbols.push(s);
   }
 
-  return { symbols: uniqueSymbols.sort((a, b) => a.from - b.from), refs: filteredRefs };
+  return {
+    symbols: uniqueSymbols.sort((a, b) => a.from - b.from),
+    refs: filteredRefs,
+    scopes,
+    contentSignature: textSignature(text),
+  };
 }
 
 const CFG_RE = /^[ \t]*(SPECIFICATION|INIT|NEXT|INVARIANT|PROPERTY|CONSTANT|CONSTANTS|SYMMETRY|VIEW|CONSTRAINT|ACTION_CONSTRAINT|ASSUME|CHECK_DEADLOCK|POSTCONDITION|ALIAS|SPEC)\b[ \t]*(.*)$/gm;
@@ -207,17 +281,34 @@ export function analyzeCfgFile(fileId, fileName, text) {
   return { symbols, refs: [] };
 }
 
-export async function analyzeWorkspace(files) {
+export async function analyzeWorkspace(files, previous = []) {
+  const previousById = new Map((previous || []).map((entry) => [entry.fileId, entry]));
   const results = [];
   for (const file of files) {
+    const signature = textSignature(file.content);
+    const cached = previousById.get(file.id);
+    if (cached && cached.fileName === file.name && cached.contentSignature === signature) {
+      results.push(cached);
+      continue;
+    }
     if (file.name.endsWith('.tla')) {
       try {
-        results.push({ fileId: file.id, ...(await analyzeTlaFile(file.id, file.name, file.content)) });
+        results.push({
+          fileId: file.id,
+          fileName: file.name,
+          ...(await analyzeTlaFile(file.id, file.name, file.content)),
+        });
       } catch (err) {
         console.warn(`解析に失敗: ${file.name}`, err);
       }
     } else if (file.name.endsWith('.cfg')) {
-      results.push({ fileId: file.id, ...analyzeCfgFile(file.id, file.name, file.content) });
+      results.push({
+        fileId: file.id,
+        fileName: file.name,
+        ...analyzeCfgFile(file.id, file.name, file.content),
+        contentSignature: signature,
+        scopes: [],
+      });
     }
   }
   return results;
