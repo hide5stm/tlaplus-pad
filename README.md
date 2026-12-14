@@ -37,8 +37,9 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docker-compose.yml      # Pad + socket-proxy + TLC サンドボックスの構成
 ├── docs/rootless-docker.md # rootless Docker の手順
 ├── docs/large-models.md    # 大規模モデルのサイジングと資源管理
+├── docs/tla-tools-source.md # TLA+ Tools の固定ミラーと更新手順
 ├── scripts/
-│   ├── fetch-tla2tools.sh  # 公式 JAR の取得 + SHA-256 検証
+│   ├── fetch-tla2tools.sh  # 固定ミラー JAR の取得 + SHA-256 検証
 │   └── docker-up.sh        # セットアップ + compose 起動
 ├── tools/                  # JAR は Git 管理外（fetch スクリプトで取得）
 ├── bin/tla                 # CLI ラッパー（Docker 経由）
@@ -69,12 +70,14 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 ```bash
 npm install
-npm run tools:fetch      # 公式 tla2tools.jar を取得（SHA-256 検証）
+npm run tools:fetch      # 固定ミラーの tla2tools.jar を取得（SHA-256 検証）
 npm run docker:build     # tlaplus-pad-jre:17 イメージを作成
 npm run dev
 ```
 
-`tla2tools.jar` はリポジトリに含まれません。`npm run setup` で JAR 取得と Docker イメージ作成をまとめて実行できます。
+`tla2tools.jar` は Git リポジトリ／履歴に含まれません。`npm run setup` で JAR 取得と Docker イメージ作成をまとめて実行できます。
+
+JAR はプロジェクト管理の不変ミラー Release（`tools-tla2tools-v1.8.0-20261213`）から取得し、SHA-256 で検証します。上流 GitHub Release のアセットが差し替えられても CI は影響を受けません。別のミラーを使う場合は `TLA2TOOLS_URL` と `TLA2TOOLS_SHA256` を同時に指定してください。詳細は [`docs/tla-tools-source.md`](docs/tla-tools-source.md) を参照してください。
 
 - UI: http://127.0.0.1:5173/
 - API: http://127.0.0.1:8787/
@@ -100,7 +103,7 @@ npm run docker:up
 
 `scripts/docker-up.sh` が以下を行います。
 
-- 公式 `tla2tools.jar` の取得とハッシュ検証
+- SHA-256 固定ミラーからの `tla2tools.jar` 取得と検証
 - TLC 用 `tlaplus-pad-jre:17` イメージのビルド
 - `.env` にホスト側の `runtime/` と JAR のパス、Docker socket の GID を設定
 - `docker compose up --build -d`
@@ -253,7 +256,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.9` を常時表示
+- ヘッダーのタイトル横に `v0.2.10` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、Docker イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
@@ -345,7 +348,7 @@ TLA+ Pad の自作コードは **MIT License**（`LICENSE`）です。
 
 第三者コンポーネントの一覧とライセンスは `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NPM.md` を参照してください。
 
-- TLA+ Tools（MIT）はリポジトリに同梱せず、`scripts/fetch-tla2tools.sh` で公式リリースから取得します。
+- TLA+ Tools（MIT）は Git リポジトリに同梱せず、`scripts/fetch-tla2tools.sh` で SHA-256 固定のプロジェクトミラーから取得します。
 - Graphviz 16.1.3（EPL-2.0）は `@viz-js/viz` 経由で利用しています。
 - Graphviz WASM には Expat 2.11.0（MIT）が含まれます。
 - `packages/emacs-codemirror/` は独立した MIT ライセンスのパッケージです。

@@ -88,7 +88,16 @@
 - [x] スコープ・整形・キーバインドのユニットテストと E2E 93 項目
 - [x] バージョン 0.2.9 / タグ / Release
 
+## v0.2.10（対応済み）
+
+- [x] TLA+ Tools をプロジェクト管理の固定ミラー Release から取得
+- [x] 上流 GitHub Release アセットの差し替えに依存しない CI
+- [x] SHA-256 を単一の固定値として検証
+- [x] `TLA2TOOLS_URL` / `TLA2TOOLS_SHA256` による別ミラー指定
+- [x] ミラーは Git リポジトリ／履歴に含めない（Release asset のみ）
+- [x] `THIRD_PARTY_NOTICES.md` と `docs/tla-tools-source.md` を更新
+- [x] バージョン 0.2.10 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 - [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
-- [#20 Use an immutable source for TLA+ Tools](https://github.com/hide5stm/tlaplus-pad/issues/20)

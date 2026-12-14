@@ -2,8 +2,8 @@
 
 TLA+ Pad itself is licensed under the MIT License (see `LICENSE`).
 The following third-party components are used by TLA+ Pad. This repository
-does not bundle the TLA+ Tools jar; it is downloaded from the official release
-by `scripts/fetch-tla2tools.sh`.
+does not bundle the TLA+ Tools jar in Git. It is downloaded by
+`scripts/fetch-tla2tools.sh` from a SHA-256-pinned mirror release.
 
 ## TLA+ Tools (tla2tools.jar)
 
@@ -11,11 +11,14 @@ by `scripts/fetch-tla2tools.sh`.
 - Copyright: HP Corporation, Microsoft Corporation, Linux Foundation
 - License: MIT (`licenses/tla2tools-MIT.txt`)
 - Source: https://github.com/tlaplus/tlaplus
-- Distribution: https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0
-- SHA-256 (accepted assets):
-  - `60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f` (2026-12-12 build)
-  - `a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6` (2026-12-13 build)
+- Upstream release: https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0
+- Immutable mirror: https://github.com/hide5stm/tlaplus-pad/releases/tag/tools-tla2tools-v1.8.0-20261213
+- Mirror asset: `tla2tools-1.8.0-20261213.jar`
+- SHA-256: `a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6`
+- TLA+ Tools: 2.0 2026-12-13 / TLC build 2026.12.13.190036 / git 5b5eae3
 - Use: downloaded at setup time, mounted read-only into the TLC sandbox
+- Note: the mirror is a byte-for-byte copy of the official asset; it is not
+  stored in this repository's Git history.
 
 TLA+ Pad is an independent project and is not affiliated with or endorsed by
 the TLA+ Foundation or the official TLA+ Tools project.
