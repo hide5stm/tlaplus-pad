@@ -9,7 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // tla2tools.jar v1.8.0 distributed from the official release page.
 const TLA_TOOLS_RELEASE = 'v1.8.0';
 // Fallback only; normally derived from META-INF/MANIFEST.MF (Build-TimeStamp).
-const TLC_BUILD_FALLBACK = '2026.12.12.194819';
+const TLC_BUILD_FALLBACK = '2026.12.13.190036';
 
 function readManifest() {
   return new Promise((resolve) => {
@@ -46,9 +46,9 @@ export async function readVersions() {
     studio,
     tlaTools: {
       release: TLA_TOOLS_RELEASE,
-      implementation: manifest['Implementation-Version'] || '2.0 2026-12-12',
-      build: manifest['Build-TimeStamp'] || '2026-12-12T19:48:19.720Z',
-      git: manifest['X-Git-ShortRevision'] || '3ebc60c',
+      implementation: manifest['Implementation-Version'] || '2.0 2026-12-13',
+      build: manifest['Build-TimeStamp'] || '2026-12-13T19:00:36.848Z',
+      git: manifest['X-Git-ShortRevision'] || '5b5eae3',
     },
     tlc: tlcBuildFromManifest(manifest),
   };

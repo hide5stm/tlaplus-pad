@@ -12,7 +12,9 @@ by `scripts/fetch-tla2tools.sh`.
 - License: MIT (`licenses/tla2tools-MIT.txt`)
 - Source: https://github.com/tlaplus/tlaplus
 - Distribution: https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0
-- SHA-256: `60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f`
+- SHA-256 (accepted assets):
+  - `60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f` (2026-12-12 build)
+  - `a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6` (2026-12-13 build)
 - Use: downloaded at setup time, mounted read-only into the TLC sandbox
 
 TLA+ Pad is an independent project and is not affiliated with or endorsed by

@@ -46,6 +46,7 @@
 - [x] 実行履歴に Pad / TLA+ Tools / TLC / Docker イメージ / rootless / cgroup を記録
 - [x] 履歴画面に rootful/rootless を表示
 - [x] バージョン 0.2.6 / タグ / Release
+- [x] 上流 JAR の差し替えに備え、既知の複数 SHA-256 を許容
 
 ## Backlog（GitHub Issues）
 
@@ -54,3 +55,4 @@
 - [#17 Reproducibility and run export/import](https://github.com/hide5stm/tlaplus-pad/issues/17)
 - [#18 Editor UX: scoped navigation, formatting, command palette](https://github.com/hide5stm/tlaplus-pad/issues/18)
 - [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
+- [#20 Use an immutable source for TLA+ Tools](https://github.com/hide5stm/tlaplus-pad/issues/20)
