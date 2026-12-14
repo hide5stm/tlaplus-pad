@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JAR, ROOT, isPlusCal, makeRunDir, removeRunDir } from './java.mjs';
 import { cleanupOrphans, dockerStatus, runJvm } from './docker.mjs';
-import { parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './parse.mjs';
+import { outcome, parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './parse.mjs';
 import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
 import { parseJsonTrace } from './trace-json.mjs';
 import { readVersions } from './version.mjs';
@@ -311,10 +311,21 @@ app.post('/api/verify', async (req, res) => {
     });
 
     const output = `${result.stdout}\n${result.stderr}`;
-    const summary = parseTlcResult(output);
-    if (result.timedOut) summary.error = `タイムアウト (${options.timeoutSec}秒) のため TLC を停止しました`;
-    else if (result.overflow) summary.error = '出力が上限を超えたため TLC を停止しました';
-    else if (result.diskExceeded) summary.error = 'ディスク使用量が上限を超えたため TLC を停止しました';
+    const summary = parseTlcResult(output, { mode: options.mode });
+    let outcomeInfo = summary.outcome;
+    if (result.timedOut) {
+      summary.error = `タイムアウト (${options.timeoutSec}秒) のため TLC を停止しました`;
+      outcomeInfo = outcome('timeout', { mode: options.mode });
+    } else if (result.aborted) {
+      summary.error = 'クライアントの切断または停止により TLC を中断しました';
+      outcomeInfo = outcome('aborted', { mode: options.mode });
+    } else if (result.overflow || result.diskExceeded) {
+      summary.error = result.overflow
+        ? '出力が上限を超えたため TLC を停止しました'
+        : 'ディスク使用量が上限を超えたため TLC を停止しました';
+      outcomeInfo = outcome('resource-limit', { mode: options.mode });
+    }
+    if (result.timedOut || result.aborted || result.overflow || result.diskExceeded) summary.ok = false;
 
     let traceData = null;
     if (options.mode !== 'simulate') {
@@ -357,6 +368,9 @@ app.post('/api/verify', async (req, res) => {
       error: summary.error,
       errors: summary.errors,
       stats: summary.stats,
+      outcome: outcomeInfo,
+      exhaustive: outcomeInfo?.exhaustive,
+      conclusive: outcomeInfo?.conclusive,
       trace: summary.trace,
       traceData,
       graph,

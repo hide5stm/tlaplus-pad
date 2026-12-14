@@ -98,7 +98,53 @@ export function parseSanyDiagnostics(output) {
   return diagnostics;
 }
 
-export function parseTlcResult(output) {
+const OUTCOME_LABELS = {
+  success: '全状態探索完了',
+  'success-simulation': 'Simulation（サンプリング）',
+  'success-bounded': 'DFS（深さ制限）',
+  'invariant-violation': '不変条件違反',
+  'property-violation': '時相プロパティ違反',
+  deadlock: 'デッドロック',
+  'assertion-failure': 'アサーション失敗',
+  'analysis-failed': '解析失敗',
+  'config-error': '設定エラー',
+  error: '実行エラー',
+  timeout: 'タイムアウト',
+  aborted: '中断',
+  'resource-limit': 'リソース上限',
+  unknown: '未完了',
+};
+
+export function outcome(kind, { mode = 'bfs', detail = null } = {}) {
+  return {
+    kind,
+    label: OUTCOME_LABELS[kind] || kind,
+    mode,
+    detail,
+    exhaustive: kind === 'success',
+    conclusive: ['invariant-violation', 'property-violation', 'deadlock', 'assertion-failure'].includes(kind),
+  };
+}
+
+function classifyOutcome(output, errors, mode) {
+  const joined = output;
+  let m = /Invariant (.+?) is violated/.exec(joined);
+  if (m) return outcome('invariant-violation', { mode, detail: m[1] });
+  m = /Temporal property (.+?) is violated/.exec(joined);
+  if (m) return outcome('property-violation', { mode, detail: m[1] });
+  if (/Deadlock reached/i.test(joined)) return outcome('deadlock', { mode });
+  if (/first argument of Assert evaluated to FALSE/i.test(joined)) return outcome('assertion-failure', { mode });
+  if (/Parsing or semantic analysis failed/i.test(joined)) return outcome('analysis-failed', { mode });
+  if (/configuration file/i.test(joined)) return outcome('config-error', { mode });
+  if (errors.length > 0) return outcome('error', { mode, detail: errors[0] });
+  if (mode === 'simulate') return outcome('success-simulation', { mode });
+  if (mode === 'dfs') return outcome('success-bounded', { mode });
+  if (/Model checking completed\.\s*No error has been found\./i.test(joined)) return outcome('success', { mode });
+  if (/Finished in\s+\d+s\s+at/.test(joined)) return outcome('success-bounded', { mode });
+  return outcome('unknown', { mode });
+}
+
+export function parseTlcResult(output, { mode = 'bfs' } = {}) {
   const stats = {};
   const gen = output.match(/(\d+)\s+states generated,\s*(\d+)\s+distinct states found(?:,\s*(\d+)\s+states left on queue)?/);
   if (gen) {
@@ -128,6 +174,7 @@ export function parseTlcResult(output) {
     && (/Model checking completed\.\s*No error has been found\./i.test(output)
       || /Finished in\s+\d+s\s+at/.test(output));
   const trace = parseTrace(output);
+  const outcomeInfo = classifyOutcome(output, errors, mode);
 
   return {
     ok: ok && errors.length === 0,
@@ -135,6 +182,9 @@ export function parseTlcResult(output) {
     errors,
     stats,
     trace,
+    outcome: outcomeInfo,
+    exhaustive: outcomeInfo.exhaustive,
+    conclusive: outcomeInfo.conclusive,
   };
 }
 

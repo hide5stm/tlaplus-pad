@@ -32,6 +32,8 @@ test('parseTlcResult handles BFS success', () => {
   const result = parseTlcResult(output);
   assert.equal(result.ok, true);
   assert.deepEqual(result.stats, { generated: 6, distinct: 4, queue: 0, depth: 3, seconds: 0 });
+  assert.equal(result.outcome.kind, 'success');
+  assert.equal(result.outcome.exhaustive, true);
 });
 
 test('parseTlcResult accepts simulation output', () => {
@@ -40,10 +42,12 @@ test('parseTlcResult accepts simulation output', () => {
     'The number of states generated: 1001',
     'Finished in 00s at (2026-12-12 00:00:00)',
   ].join('\n');
-  const result = parseTlcResult(output);
+  const result = parseTlcResult(output, { mode: 'simulate' });
   assert.equal(result.ok, true);
   assert.equal(result.stats.generated, 1001);
   assert.equal(result.stats.traces, 50);
+  assert.equal(result.outcome.kind, 'success-simulation');
+  assert.equal(result.outcome.exhaustive, false);
 });
 
 test('parseTlcResult parses invariant trace with variables and action', () => {
@@ -62,6 +66,26 @@ test('parseTlcResult parses invariant trace with variables and action', () => {
   assert.equal(result.trace.length, 2);
   assert.deepEqual(result.trace[0].variables, [{ name: 'x', value: '0' }]);
   assert.equal(result.trace[1].action.name, 'Next');
+  assert.equal(result.outcome.kind, 'invariant-violation');
+  assert.equal(result.outcome.conclusive, true);
+});
+
+test('parseTlcResult classifies DFS success as bounded', () => {
+  const output = [
+    '1 states generated, 1 distinct states found.',
+    'Finished in 00s at (2026-12-12 00:00:00)',
+  ].join('\n');
+  const result = parseTlcResult(output, { mode: 'dfs' });
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome.kind, 'success-bounded');
+  assert.equal(result.outcome.exhaustive, false);
+});
+
+test('parseTlcResult classifies deadlock and analysis failures', () => {
+  const deadlock = parseTlcResult('Error: Deadlock reached.\nFinished in 00s at (2026-12-12 00:00:00)');
+  assert.equal(deadlock.outcome.kind, 'deadlock');
+  const analysis = parseTlcResult('Error: Parsing or semantic analysis failed.\nFinished in 00s at (2026-12-12 00:00:00)');
+  assert.equal(analysis.outcome.kind, 'analysis-failed');
 });
 
 test('parseJsonTrace converts TLC json traces', () => {

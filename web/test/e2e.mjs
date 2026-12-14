@@ -41,6 +41,24 @@ check('エディタが2つ以上表示される', (await page.locator('.cm-edito
 const healthText = await page.locator('.health').innerText();
 check('Docker サンドボックスが有効', /Docker ready/.test(healthText), healthText);
 
+async function verifyApi(mode, cfgFile, extra = {}) {
+  const files = [{ name: 'Counter.tla', content: await fs.readFile('specs/Counter.tla', 'utf8') }];
+  const cfg = await fs.readFile(cfgFile, 'utf8');
+  const res = await page.request.post(new URL('/api/verify', APP_URL).toString(), {
+    data: { files, main: 'Counter.tla', cfg, options: { workers: 1, timeoutSec: 30, memoryMb: 512, mode, ...extra } },
+  });
+  const text = await res.text();
+  const events = text.split('\n\n').filter(Boolean)
+    .map((block) => { try { return JSON.parse(block.replace(/^data: /, '')); } catch { return null; } })
+    .filter(Boolean);
+  return events.find((e) => e.type === 'result');
+}
+
+const simResult = await verifyApi('simulate', 'specs/Counter.cfg', { simulations: 20, depth: 10 });
+check('Simulation を網羅的検証と区別する', simResult?.ok === true && simResult?.outcome?.kind === 'success-simulation' && simResult?.exhaustive === false, JSON.stringify(simResult?.outcome));
+const dfsResult = await verifyApi('dfs', 'specs/Counter.cfg', { dfidDepth: 4 });
+check('DFS を深さ制限付きとして分類する', dfsResult?.ok === true && dfsResult?.outcome?.kind === 'success-bounded' && dfsResult?.exhaustive === false, JSON.stringify(dfsResult?.outcome));
+
 const badSpec = `---- MODULE BadSem ----
 EXTENDS Integers
 
@@ -137,6 +155,7 @@ await page.getByRole('button', { name: /検証実行/ }).click();
 await page.waitForSelector('.result-card.error, .result-card.ok', { timeout: 60000 });
 const bugText = await page.locator('.result-card').innerText();
 check('反例（不変条件違反）を検出する', /Invariant Invariant is violated/.test(bugText), bugText.split('\n')[0]);
+check('結果を不変条件違反として分類する', /不変条件違反/.test(await page.locator('.rc-outcome').innerText()));
 check('反例トレースが表示される', (await page.locator('.trace-state').count()) > 0,
   `states=${await page.locator('.trace-state').count()}`);
 await page.screenshot({ path: OUT + 'shot-verify-bug.png' });
@@ -158,6 +177,10 @@ await page.locator('button[title="次へ"]').click();
 const changedVars = await page.locator('.trace-var.changed').count();
 check('状態間の変数差分が強調される', changedVars > 0, `changed=${changedVars}`);
 await page.screenshot({ path: OUT + 'shot-trace-explorer.png' });
+const traceDownloadPromise = page.waitForEvent('download');
+await page.getByRole('button', { name: 'JSON', exact: true }).click();
+const traceDownload = await traceDownloadPromise;
+check('トレースを JSON でエクスポートできる', /^tla-trace-.*\.json$/.test(traceDownload.suggestedFilename()), traceDownload.suggestedFilename());
 await page.locator('.action-link').click();
 await page.waitForTimeout(500);
 const traceActiveFile = await page.locator('.file-item.active .file-name').innerText();
@@ -325,6 +348,7 @@ await page.getByRole('button', { name: /履歴/ }).click();
 await page.waitForTimeout(500);
 const historyRows = await page.locator('.history-item').count();
 check('実行履歴が保存される', historyRows >= 4, `runs=${historyRows}`);
+check('履歴に実行環境メタデータが保存される', (await page.locator('.history-env').count()) > 0);
 await page.locator('.history-main').first().click();
 await page.waitForTimeout(400);
 check('履歴から結果を再表示できる', await page.locator('.history-banner').isVisible());

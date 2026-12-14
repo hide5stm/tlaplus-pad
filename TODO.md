@@ -38,6 +38,15 @@
 - [x] BUG-07 コンテナ削除完了を待ってから結果を返す
 - [x] バージョン 0.2.5 / タグ / Release
 
+## v0.2.6（対応済み）
+
+- [x] 検証結果を全状態探索 / Simulation / DFS / 反例 / 中断 / リソース上限に分類
+- [x] 結果カードに分類バッジと「完全性なし」の注意を表示
+- [x] 反例トレースの JSON エクスポート
+- [x] 実行履歴に Pad / TLA+ Tools / TLC / Docker イメージ / rootless / cgroup を記録
+- [x] 履歴画面に rootful/rootless を表示
+- [x] バージョン 0.2.6 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 - [#15 Verification result semantics and trace analysis](https://github.com/hide5stm/tlaplus-pad/issues/15)

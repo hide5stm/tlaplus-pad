@@ -215,7 +215,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.5';
+  const studioVersion = versions?.studio || '0.2.6';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -709,6 +709,15 @@ export default function App() {
           cfg: cfgText,
           options: opts,
           result: ev,
+          environment: {
+            padVersion: healthInfo?.versions?.studio,
+            tlaTools: healthInfo?.versions?.tlaTools,
+            tlc: healthInfo?.versions?.tlc,
+            dockerImage: healthInfo?.docker?.image,
+            dockerImageId: healthInfo?.docker?.id,
+            rootless: healthInfo?.docker?.rootless,
+            cgroup: healthInfo?.docker?.cgroup,
+          },
           log: runLogRef.current.slice(-500),
         };
         saveRun(run).then(() => { setSelectedRun(run); refreshHistory(); }).catch((err) => {
@@ -721,7 +730,7 @@ export default function App() {
       }
     });
     abortRef.current = cancel;
-  }, [running, applyServerDiagnostics, refreshHistory]);
+  }, [running, applyServerDiagnostics, refreshHistory, healthInfo]);
 
   const runOptions = () => ({
     workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
@@ -787,7 +796,7 @@ export default function App() {
     setSelectedRun(run);
     setResult(run.result);
     setLog(run.log || []);
-    setRunMeta({ fromHistory: true, label: run.label, at: run.at });
+    setRunMeta({ fromHistory: true, label: run.label, at: run.at, environment: run.environment });
     const count = run.result?.traceData?.states?.length || run.result?.trace?.length || 0;
     setTraceIndex(count || null);
     setRightTab('result');
@@ -1143,6 +1152,20 @@ export default function App() {
   const activeIsCfg = activeFile?.name?.endsWith('.cfg');
   const pluscalInWorkspace = files.some((f) => f.name.endsWith('.tla') && /--\s*algorithm\s|--\s*fair\s+algorithm\s/.test(f.content));
 
+  const exportTrace = () => {
+    if (!result) return;
+    const data = result.traceData || { states: result.trace || [], transitions: [] };
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      outcome: result.outcome || null,
+      options: result.options || null,
+      ...data,
+    };
+    downloadBlob(`tla-trace-${Date.now()}.json`,
+      new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }));
+    setStatus({ kind: 'ok', message: 'トレースを JSON でエクスポートしました' });
+  };
+
   const jumpTo = (d) => {
     const fileName = d.fileName || d.file;
     const fileId = d.fileId || filesRef.current.find((f) => f.name === fileName)?.id;
@@ -1400,6 +1423,12 @@ export default function App() {
                 <div className="history-banner">
                   <span>履歴の実行結果</span>
                   <b>{runMeta.label}</b>
+                  {runMeta.environment?.dockerImage && (
+                    <span className="history-env">
+                      {runMeta.environment.dockerImage}
+                      {runMeta.environment.rootless ? ' · rootless' : ''}
+                    </span>
+                  )}
                   <span>{new Date(runMeta.at).toLocaleString()}</span>
                 </div>
               )}
@@ -1426,6 +1455,7 @@ export default function App() {
               setTraceIndex={setTraceIndex}
               onJumpAction={jumpToAction}
               runMeta={runMeta}
+              onExport={exportTrace}
             />
           )}
 
@@ -1739,7 +1769,7 @@ function GraphPanel({ result }) {
   );
 }
 
-function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }) {  const trace = buildTrace(result);
+function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, onExport }) {  const trace = buildTrace(result);
   if (!trace) {
     return (
       <div className="empty-state">
@@ -1791,6 +1821,7 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta }
           value={currentIndex}
           onChange={(e) => go(Number(e.target.value))}
         />
+        <button className="tool" onClick={onExport} title="トレースを JSON で保存">JSON</button>
       </div>
 
       {runMeta?.fromHistory && (
@@ -2033,6 +2064,11 @@ function HistoryPanel({ runs, selected, onShow, onRerun, onRestore, onDelete, on
               <span className="hist-meta">
                 {new Date(run.at).toLocaleString()} · {run.result?.stats?.distinct ?? '—'} states
               </span>
+              {run.environment?.dockerImage && (
+                <span className="history-env">
+                  {run.environment.rootless ? 'rootless' : 'rootful'}
+                </span>
+              )}
             </button>
             <span className="history-actions">
               <button onClick={() => onShow(run)}>結果</button>
@@ -2057,7 +2093,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.5';
+  const studio = v?.studio || '0.2.6';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2131,6 +2167,17 @@ function AboutModal({ info, health, onClose }) {
   );
 }
 
+function inferOutcome(result) {
+  if (result.outcome) return result.outcome;
+  const mode = result.options?.mode || 'bfs';
+  if (result.ok) {
+    if (mode === 'simulate') return { kind: 'success-simulation', label: 'Simulation（サンプリング）', exhaustive: false };
+    if (mode === 'dfs') return { kind: 'success-bounded', label: 'DFS（深さ制限）', exhaustive: false };
+    return { kind: 'success', label: '全状態探索完了', exhaustive: true };
+  }
+  return { kind: 'error', label: '検証失敗', exhaustive: false, conclusive: false };
+}
+
 function ResultCard({ result, running, status, onJump }) {  if (!result) {
     return (
       <div className="result-card idle">
@@ -2153,12 +2200,25 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
   }
 
   const stats = result.stats || {};
+  const info = result.outcome || inferOutcome(result);
+  const title = result.ok
+    ? (info.exhaustive ? '✓ 検証成功（全状態探索）' : `✓ エラーなし（${info.label}）`)
+    : `✕ ${info.label}`;
+  const note = !result.ok
+    ? (info.conclusive ? '反例が見つかりました。' : '検証は完了していません。')
+    : (info.kind === 'success-simulation'
+      ? 'Simulation のサンプリング結果です。全状態を網羅した証明ではありません。'
+      : info.kind === 'success-bounded'
+        ? '指定した深さまでの DFS です。より深い反例を見逃す可能性があります。'
+        : null);
   return (
     <div className={`result-card ${result.ok ? 'ok' : 'error'}`}>
       <div className="rc-title">
-        {result.ok ? '✓ 検証成功' : '✕ 検証失敗'}
+        <span>{title}</span>
+        <span className={`rc-outcome ${info.kind}`}>{info.label}</span>
         {result.error && <span className="rc-error">{result.error}</span>}
       </div>
+      {note && <div className="rc-note">{note}</div>}
       {result.stage && <div className="rc-stage">stage: {result.stage}</div>}
       {result.options && (
         <div className="rc-options">
