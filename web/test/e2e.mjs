@@ -176,16 +176,48 @@ await page.locator('button[title="最初"]').click();
 await page.locator('button[title="次へ"]').click();
 const changedVars = await page.locator('.trace-var.changed').count();
 check('状態間の変数差分が強調される', changedVars > 0, `changed=${changedVars}`);
+const transitionCount = await page.locator('.transition-item').count();
+check('状態遷移の一覧が表示される', transitionCount > 0, `transitions=${transitionCount}`);
+const transFilterOptions = await page.locator('.trans-filter option').count();
+if (transFilterOptions > 1) {
+  await page.locator('.trans-filter').selectOption({ index: 1 });
+  const filteredTransitions = await page.locator('.transition-item').count();
+  check('アクションで遷移を絞り込める', filteredTransitions > 0 && filteredTransitions <= transitionCount,
+    `filtered=${filteredTransitions}/${transitionCount}`);
+  await page.locator('.trans-filter').selectOption('');
+}
+await page.locator('.trace-filter input').check();
+const filteredVars = await page.locator('.trace-var').count();
+check('変更のみフィルタで差分変数だけを表示する', filteredVars === changedVars && filteredVars > 0,
+  `filtered=${filteredVars} changed=${changedVars}`);
+await page.locator('.trace-filter input').uncheck();
+await page.locator('.transition-item').first().click();
+await page.waitForTimeout(200);
+check('遷移一覧から状態へ移動できる', /State \d+ \/ 4/.test(await page.locator('.trace-pos').innerText()),
+  await page.locator('.trace-pos').innerText());
 await page.screenshot({ path: OUT + 'shot-trace-explorer.png' });
 const traceDownloadPromise = page.waitForEvent('download');
 await page.getByRole('button', { name: 'JSON', exact: true }).click();
 const traceDownload = await traceDownloadPromise;
 check('トレースを JSON でエクスポートできる', /^tla-trace-.*\.json$/.test(traceDownload.suggestedFilename()), traceDownload.suggestedFilename());
+const traceJson = JSON.parse(await fs.readFile(await traceDownload.path(), 'utf8'));
+check('トレース JSON に状態遷移と変数差分が含まれる',
+  (traceJson.transitions?.length || 0) > 0 && (traceJson.transitions?.[0]?.changes?.length || 0) > 0,
+  `transitions=${traceJson.transitions?.length} changes=${traceJson.transitions?.[0]?.changes?.length}`);
 await page.locator('.action-link').click();
 await page.waitForTimeout(500);
 const traceActiveFile = await page.locator('.file-item.active .file-name').innerText();
 const traceStatus = await page.locator('.statusbar').innerText();
 check('アクションから PlusCal ラベルへジャンプする', traceActiveFile === 'Counter.tla' && /Ln 11/.test(traceStatus), `${traceActiveFile} / ${traceStatus}`);
+await page.getByRole('button', { name: /トレース/ }).click();
+await page.waitForTimeout(300);
+await page.locator('.action-tla').click();
+await page.waitForTimeout(500);
+const activeTabAfterTla = await page.locator('.tabs .tab.active').innerText();
+const tlaStatus = await page.locator('.statusbar').innerText();
+check('アクションから生成 TLA+ の該当行へジャンプできる',
+  /生成 TLA\+/.test(activeTabAfterTla) && /Ln \d+/.test(tlaStatus) && !/Ln 1,/.test(tlaStatus),
+  `${activeTabAfterTla} / ${tlaStatus}`);
 
 // --- 8. model (cfg) form editor ------------------------------------------
 await page.getByRole('button', { name: 'モデル', exact: true }).click();
@@ -338,6 +370,7 @@ await page.locator('.about-btn').click();
 await page.waitForTimeout(300);
 const aboutText = await page.locator('.about-modal').innerText();
 check('About モーダルに詳細バージョンが表示される', /TLA\+ Pad/.test(aboutText) && /tlaplus-pad-jre:17/.test(aboutText) && /TLC build/.test(aboutText));
+check('About に JAR ハッシュと SBOM が表示される', /TLA\+ jar SHA-256/.test(aboutText) && /SBOM/.test(aboutText));
 check('About にアプリ固有ショートカット一覧がある', /アプリのショートカット/.test(aboutText) && /検証実行/.test(aboutText) && /定義へジャンプ/.test(aboutText));
 check('About にブラウザ標準ショートカットの説明がない', !/新しいウィンドウ/.test(aboutText) && !/Chromium/.test(aboutText));
 await page.screenshot({ path: OUT + 'shot-about.png' });
@@ -349,6 +382,37 @@ await page.waitForTimeout(500);
 const historyRows = await page.locator('.history-item').count();
 check('実行履歴が保存される', historyRows >= 4, `runs=${historyRows}`);
 check('履歴に実行環境メタデータが保存される', (await page.locator('.history-env').count()) > 0);
+check('履歴にスナップショットハッシュが表示される', (await page.locator('.hist-hash').count()) > 0);
+
+const runDownloadPromise = page.waitForEvent('download');
+await page.locator('.history-item .history-actions button').filter({ hasText: 'JSON' }).first().click();
+const runDownload = await runDownloadPromise;
+check('実行バンドルを JSON でエクスポートできる', /^run-.*\.json$/.test(runDownload.suggestedFilename()), runDownload.suggestedFilename());
+const runJson = await fs.readFile(await runDownload.path(), 'utf8');
+const runData = JSON.parse(runJson);
+check('実行バンドルに環境とスナップショットが含まれる',
+  /^[0-9a-f]{16}$/.test(runData.snapshotHash || '') && /^[0-9a-f]{64}$/.test(runData.environment?.jarHash || ''),
+  `hash=${runData.snapshotHash} jar=${runData.environment?.jarHash?.slice(0, 12)}…`);
+await page.locator('.history-head input[type=file]').setInputFiles({
+  name: 'run-import.json', mimeType: 'application/json', buffer: Buffer.from(runJson),
+});
+await page.waitForTimeout(700);
+await page.getByRole('button', { name: /履歴/ }).click();
+await page.waitForTimeout(400);
+const importedRows = await page.locator('.history-item').count();
+check('実行バンドルをインポートできる', importedRows === historyRows + 1, `${historyRows} -> ${importedRows}`);
+
+const compareChecks = page.locator('.compare-pick input');
+await compareChecks.nth(0).check();
+await compareChecks.nth(1).check();
+await page.waitForTimeout(300);
+const compareText = await page.locator('.run-compare').innerText();
+check('2 件の実行結果を比較できる', /実行の比較/.test(compareText) && /到達状態/.test(compareText));
+check('比較にスナップショットと環境が表示される',
+  /スナップショット/.test(compareText) && /同一スナップショット|スナップショットが異なります/.test(compareText),
+  compareText.replace(/\n/g, ' | ').slice(0, 140));
+await page.screenshot({ path: OUT + 'shot-history-compare.png' });
+
 await page.locator('.history-main').first().click();
 await page.waitForTimeout(400);
 check('履歴から結果を再表示できる', await page.locator('.history-banner').isVisible());

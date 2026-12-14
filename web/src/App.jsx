@@ -10,6 +10,7 @@ import { SAMPLES } from './samples.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
 import { clearRuns, deleteRun, listRuns, saveRun } from './history.js';
+import { computeSnapshotHash, diffFileNames, diffOptions, shortHash, validateRunBundle } from './runBundle.js';
 
 // Storage keys are kept as "tlaplus-studio" so existing workspaces survive.
 const LS_WS = 'tlaplus-studio.workspace.v2';
@@ -169,6 +170,7 @@ export default function App() {
   const [emacsMode, setEmacsMode] = useState(initialPrefs.emacsMode);
   const [history, setHistory] = useState([]);
   const [selectedRun, setSelectedRun] = useState(null);
+  const [compareIds, setCompareIds] = useState([]);
   const [runMeta, setRunMeta] = useState(null);
   const [showAbout, setShowAbout] = useState(false);
   const [healthInfo, setHealthInfo] = useState(null);
@@ -191,6 +193,7 @@ export default function App() {
   const referencesRef = useRef(null);
   const renameRef = useRef(null);
   const pendingJumpRef = useRef(null);
+  const pendingTranslatedJumpRef = useRef(null);
   const importSelectRef = useRef(null);
   const abortRef = useRef(null);
   const logRef = useRef(null);
@@ -215,7 +218,7 @@ export default function App() {
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
   const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.6';
+  const studioVersion = versions?.studio || '0.2.7';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -427,6 +430,21 @@ export default function App() {
       requestAnimationFrame(() => transViewRef.current?.requestMeasure());
     }
   }, [rightTab]);
+
+  // ---- jump to a line in the generated TLA+ (trace action) ----
+  useEffect(() => {
+    if (rightTab !== 'translated' || !translated) return;
+    const pending = pendingTranslatedJumpRef.current;
+    if (!pending) return;
+    pendingTranslatedJumpRef.current = null;
+    const offset = lineColToOffset(translated, pending.line || 1, pending.col || 1);
+    requestAnimationFrame(() => {
+      const view = transViewRef.current;
+      if (!view) return;
+      goToOffset(view, offset);
+      view.focus();
+    });
+  }, [rightTab, translated, translatedName]);
 
   // ---- apply a queued cross-file jump after the target editor exists ----
   useEffect(() => {
@@ -660,7 +678,7 @@ export default function App() {
     setResult(null);
     setLog([]);
     setTraceIndex(null);
-    setRunMeta({ ...meta, fromHistory: false });
+    setRunMeta({ ...meta, mainName, fromHistory: false });
     setServerDiagItems([]);
     serverDiagsRef.current = new Map();
     setRunning(true);
@@ -708,15 +726,20 @@ export default function App() {
           files: snapshot.map((f) => ({ name: f.name, content: f.content })),
           cfg: cfgText,
           options: opts,
+          snapshotHash: computeSnapshotHash({
+            files: snapshot, mainName, cfgName, cfg: cfgText, options: opts,
+          }),
           result: ev,
           environment: {
             padVersion: healthInfo?.versions?.studio,
             tlaTools: healthInfo?.versions?.tlaTools,
+            jarHash: healthInfo?.versions?.tlaTools?.sha256,
             tlc: healthInfo?.versions?.tlc,
             dockerImage: healthInfo?.docker?.image,
             dockerImageId: healthInfo?.docker?.id,
             rootless: healthInfo?.docker?.rootless,
             cgroup: healthInfo?.docker?.cgroup,
+            sbom: healthInfo?.versions?.sbom,
           },
           log: runLogRef.current.slice(-500),
         };
@@ -796,11 +819,52 @@ export default function App() {
     setSelectedRun(run);
     setResult(run.result);
     setLog(run.log || []);
-    setRunMeta({ fromHistory: true, label: run.label, at: run.at, environment: run.environment });
+    if (run.result?.translated) {
+      const name = run.mainName || 'Spec.tla';
+      setTranslations((prev) => (prev[name] === run.result.translated
+        ? prev
+        : { ...prev, [name]: run.result.translated }));
+      setTranslatedName(name);
+    }
+    setRunMeta({
+      fromHistory: true,
+      label: run.label,
+      at: run.at,
+      mainName: run.mainName,
+      environment: run.environment,
+      hash: run.snapshotHash || computeSnapshotHash(run),
+    });
     const count = run.result?.traceData?.states?.length || run.result?.trace?.length || 0;
     setTraceIndex(count || null);
     setRightTab('result');
     setStatus({ kind: run.result?.ok ? 'ok' : 'error', message: `履歴を表示: ${run.label}` });
+  };
+
+  const toggleCompare = (run) => {
+    setCompareIds((prev) => {
+      if (prev.includes(run.id)) return prev.filter((id) => id !== run.id);
+      const next = [...prev, run.id];
+      return next.slice(-2);
+    });
+  };
+
+  const compareRuns = compareIds
+    .map((id) => history.find((run) => run.id === id))
+    .filter(Boolean);
+
+  const importRun = async (file) => {
+    if (!file) return;
+    try {
+      if (file.size > 5_000_000) throw new Error('ファイルが大きすぎます（上限 5MB）');
+      const data = JSON.parse(await file.text());
+      const run = validateRunBundle(data);
+      await saveRun(run);
+      await refreshHistory();
+      showRun(run);
+      setStatus({ kind: 'ok', message: `実行をインポートしました: ${run.label}` });
+    } catch (err) {
+      setAlert(`実行履歴をインポートできません: ${err?.message || err}`);
+    }
   };
 
   const rerunRun = (run) => {
@@ -812,6 +876,7 @@ export default function App() {
     try {
       await deleteRun(run.id);
       if (selectedRun?.id === run.id) setSelectedRun(null);
+      setCompareIds((prev) => prev.filter((id) => id !== run.id));
       await refreshHistory();
     } catch (err) {
       setAlert(String(err?.message || err));
@@ -823,6 +888,7 @@ export default function App() {
     try {
       await clearRuns();
       setSelectedRun(null);
+      setCompareIds([]);
       await refreshHistory();
     } catch (err) {
       setAlert(String(err?.message || err));
@@ -857,6 +923,43 @@ export default function App() {
     }
     setStatus({ kind: 'idle', message: `アクション ${action.name} の定義が見つかりません` });
   }, [openFileAt]);
+
+  const jumpToTranslated = useCallback((transition) => {
+    if (!transition) return;
+    const entries = Object.entries(translations);
+    const mainName = runMeta?.mainName || mainFile?.name || 'Spec.tla';
+    let name = null;
+    if (transition.module) {
+      const hit = entries.find(([, text]) => moduleNameOf(text) === transition.module);
+      if (hit) name = hit[0];
+    }
+    if (!name && result?.translated) {
+      const generatedModule = moduleNameOf(result.translated);
+      if (!transition.module || !generatedModule || generatedModule === transition.module) {
+        name = mainName;
+      }
+    }
+    if (!name) name = translatedName || entries[0]?.[0] || null;
+    const text = name ? translations[name] || (result?.translated || '') : '';
+    if (!name || !text) {
+      setStatus({
+        kind: 'idle',
+        message: '生成 TLA+ がありません。「変換」または「検証実行」を実行してください',
+      });
+      return;
+    }
+    if (!Number.isFinite(transition.line)) {
+      setStatus({ kind: 'idle', message: 'アクションの生成 TLA+ 行情報がありません' });
+      return;
+    }
+    if (!translations[name] && result?.translated) {
+      setTranslations((prev) => ({ ...prev, [name]: result.translated }));
+    }
+    pendingTranslatedJumpRef.current = { line: transition.line, col: transition.col };
+    setTranslatedName(name);
+    setRightTab('translated');
+    setStatus({ kind: 'ok', message: `生成 TLA+ の L${transition.line} へ移動` });
+  }, [translations, result, runMeta, mainFile, translatedName]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -1154,7 +1257,10 @@ export default function App() {
 
   const exportTrace = () => {
     if (!result) return;
-    const data = result.traceData || { states: result.trace || [], transitions: [] };
+    const trace = buildTrace(result);
+    const data = trace
+      ? { states: trace.states, transitions: trace.transitions, format: trace.raw ? 'text' : 'json' }
+      : { states: [], transitions: [], format: 'none' };
     const payload = {
       generatedAt: new Date().toISOString(),
       outcome: result.outcome || null,
@@ -1423,8 +1529,13 @@ export default function App() {
                 <div className="history-banner">
                   <span>履歴の実行結果</span>
                   <b>{runMeta.label}</b>
+                  {runMeta.hash && (
+                    <span className="history-env" title={`スナップショット ${runMeta.hash}`}>
+                      #{shortHash(runMeta.hash, 10)}
+                    </span>
+                  )}
                   {runMeta.environment?.dockerImage && (
-                    <span className="history-env">
+                    <span className="history-env" title={JSON.stringify(runMeta.environment, null, 2)}>
                       {runMeta.environment.dockerImage}
                       {runMeta.environment.rootless ? ' · rootless' : ''}
                     </span>
@@ -1454,6 +1565,7 @@ export default function App() {
               traceIndex={traceIndex}
               setTraceIndex={setTraceIndex}
               onJumpAction={jumpToAction}
+              onJumpTranslated={jumpToTranslated}
               runMeta={runMeta}
               onExport={exportTrace}
             />
@@ -1487,12 +1599,17 @@ export default function App() {
             <HistoryPanel
               runs={history}
               selected={selectedRun}
+              compareIds={compareIds}
+              compareRuns={compareRuns}
               onShow={showRun}
               onRerun={rerunRun}
               onRestore={restoreWorkspaceFromRun}
               onDelete={removeRun}
               onClear={clearHistory}
               onExport={exportRun}
+              onImport={importRun}
+              onToggleCompare={toggleCompare}
+              onClearCompare={() => setCompareIds([])}
             />
           )}
 
@@ -1690,25 +1807,51 @@ function OptionsBar({
 function buildTrace(result) {
   if (!result) return null;
   if (result.traceData?.states?.length) {
-    return {
-      states: result.traceData.states.map((s) => ({ index: s.index, variables: s.variables || [] })),
-      transitions: result.traceData.transitions || [],
-      raw: false,
-    };
+    const states = result.traceData.states.map((s) => ({ index: s.index, variables: s.variables || [] }));
+    const byIndex = new Map(states.map((s) => [s.index, s]));
+    const transitions = (result.traceData.transitions || []).map((t) => {
+      const fromState = byIndex.get(t.from);
+      const toState = byIndex.get(t.to);
+      return {
+        ...t,
+        changes: diffVariables(fromState, toState),
+      };
+    });
+    return { states, transitions, raw: false };
   }
   if (result.trace?.length) {
-    return {
-      states: result.trace.map((s) => ({
-        index: s.index,
-        variables: s.variables || [],
-        lines: s.lines || [],
-        action: s.action || null,
-      })),
-      transitions: [],
-      raw: true,
-    };
+    const states = result.trace.map((s) => ({
+      index: s.index,
+      variables: s.variables || [],
+      lines: s.lines || [],
+      action: s.action || null,
+    }));
+    const transitions = states.slice(1).map((s, i) => ({
+      from: states[i].index,
+      to: s.index,
+      ...(s.action || {}),
+      changes: diffVariables(states[i], s),
+    }));
+    return { states, transitions, raw: true };
   }
   return null;
+}
+
+function diffVariables(fromState, toState) {
+  if (!toState) return [];
+  const before = new Map((fromState?.variables || []).map((v) => [v.name, v.value]));
+  const after = new Map((toState.variables || []).map((v) => [v.name, v.value]));
+  const names = [...new Set([...before.keys(), ...after.keys()])];
+  return names
+    .filter((name) => before.get(name) !== after.get(name))
+    .map((name) => ({ name, from: before.get(name) ?? '—', to: after.get(name) ?? '—' }));
+}
+
+function actionLabelOf(transition) {
+  if (transition?.name) {
+    return `${transition.name}${transition.parameters?.length ? `(${transition.parameters.join(', ')})` : ''}`;
+  }
+  return transition?.raw || transition?.process || null;
 }
 
 function GraphPanel({ result }) {
@@ -1769,7 +1912,10 @@ function GraphPanel({ result }) {
   );
 }
 
-function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, onExport }) {  const trace = buildTrace(result);
+function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, onJumpTranslated, runMeta, onExport }) {
+  const [changedOnly, setChangedOnly] = useState(false);
+  const [actionFilter, setActionFilter] = useState('');
+  const trace = buildTrace(result);
   if (!trace) {
     return (
       <div className="empty-state">
@@ -1789,14 +1935,23 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, 
   const previous = currentIndex > 1 ? trace.states[currentIndex - 2] : null;
   const transition = trace.transitions.find((t) => t.to === current.index)
     || (trace.raw ? current.action : null);
+  const changes = transition?.changes || diffVariables(previous, current);
+  const changedNames = new Set(changes.map((c) => c.name));
   const currentVars = new Map((current.variables || []).map((v) => [v.name, v.value]));
   const previousVars = new Map((previous?.variables || []).map((v) => [v.name, v.value]));
   const names = [...new Set([...previousVars.keys(), ...currentVars.keys()])];
+  const shownNames = changedOnly && previous ? names.filter((name) => changedNames.has(name)) : names;
 
   const go = (i) => setTraceIndex(Math.min(total, Math.max(1, i)));
-  const actionLabel = transition?.name
-    ? `${transition.name}${transition.parameters?.length ? `(${transition.parameters.join(', ')})` : ''}`
-    : transition?.raw || transition?.name;
+  const goToState = (index) => {
+    const position = trace.states.findIndex((s) => s.index === index);
+    if (position >= 0) go(position + 1);
+  };
+  const actionLabel = actionLabelOf(transition);
+  const actionNames = [...new Set(trace.transitions.map(actionLabelOf).filter(Boolean))];
+  const visibleTransitions = actionFilter
+    ? trace.transitions.filter((t) => actionLabelOf(t) === actionFilter)
+    : trace.transitions;
 
   return (
     <div
@@ -1825,23 +1980,44 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, 
       </div>
 
       {runMeta?.fromHistory && (
-        <div className="trace-history-note">履歴の実行結果を表示中: {runMeta.label}</div>
+        <div className="trace-history-note">
+          履歴の実行結果を表示中: {runMeta.label}
+          {runMeta.hash && <span className="trace-hash"> #{shortHash(runMeta.hash, 10)}</span>}
+        </div>
       )}
 
       {actionLabel && (
         <div className="trace-action">
           <span className="trace-action-label">アクション</span>
-          <button className="action-link" onClick={() => onJumpAction(transition)}>
+          <button className="action-link" onClick={() => onJumpAction(transition)} title="定義へ移動">
             {actionLabel}
+          </button>
+          <button
+            className="tool action-tla"
+            onClick={() => onJumpTranslated(transition)}
+            disabled={!Number.isFinite(transition?.line)}
+            title="生成 TLA+ の該当行へ移動"
+          >
+            TLA+{Number.isFinite(transition?.line) ? ` L${transition.line}` : ''}
           </button>
           {transition?.module && <span className="trace-module">{transition.module}</span>}
         </div>
       )}
 
       <div className="trace-vars">
-        <div className="trace-vars-head"><span>変数</span><span>値</span></div>
+        <div className="trace-vars-head">
+          <span>変数</span>
+          <span>値</span>
+          <label className="trace-filter" title="前の状態から値が変わった変数だけを表示">
+            <input type="checkbox" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} />
+            変更のみ
+          </label>
+        </div>
         {names.length === 0 && <div className="trace-empty">変数情報を解析できませんでした</div>}
-        {names.map((name) => {
+        {names.length > 0 && shownNames.length === 0 && (
+          <div className="trace-empty">この遷移で変化した変数はありません</div>
+        )}
+        {shownNames.map((name) => {
           const value = currentVars.get(name) ?? '—';
           const changed = previousVars.size > 0 && previousVars.get(name) !== value;
           return (
@@ -1852,6 +2028,48 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, 
             </div>
           );
         })}
+      </div>
+
+      <div className="trace-transitions">
+        <div className="trace-section-head">
+          <span>状態遷移</span>
+          <span className="trace-section-tools">
+            {actionNames.length > 1 && (
+              <select
+                className="trans-filter"
+                value={actionFilter}
+                onChange={(e) => setActionFilter(e.target.value)}
+                title="アクションで絞り込み"
+              >
+                <option value="">すべてのアクション</option>
+                {actionNames.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
+            <span>{visibleTransitions.length} / {trace.transitions.length} 件</span>
+          </span>
+        </div>
+        {trace.transitions.length === 0 ? (
+          <div className="trace-empty">遷移情報はありません（初期状態のみ）</div>
+        ) : visibleTransitions.length === 0 ? (
+          <div className="trace-empty">一致する遷移はありません</div>
+        ) : (
+          <div className="transition-list">
+            {visibleTransitions.map((t, i) => (
+              <button
+                key={`${t.from}-${t.to}-${i}`}
+                className={`transition-item ${t.to === current.index ? 'active' : ''}`}
+                onClick={() => goToState(t.to)}
+              >
+                <span className="trans-index">{t.from} → {t.to}</span>
+                <span className="trans-action">{actionLabelOf(t) || '—'}</span>
+                <span className="trans-changed">
+                  {t.changes?.length ? `${t.changes.length} 変数` : '変更なし'}
+                </span>
+                <span className="trans-vars">{t.changes?.map((c) => c.name).join(', ')}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="trace-steps">
@@ -1873,7 +2091,9 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, runMeta, 
           <pre>{current.lines.join('\n')}</pre>
         </details>
       )}
-      <div className="trace-hint">← / → キーでも移動できます。アクション名をクリックすると定義へ移動します。</div>
+      <div className="trace-hint">
+        ← / → キーでも移動できます。アクション名で定義、TLA+ ボタンで生成 TLA+ の該当行へ移動します。
+      </div>
     </div>
   );
 }
@@ -2041,14 +2261,124 @@ function ModelPanel({
   );
 }
 
-function HistoryPanel({ runs, selected, onShow, onRerun, onRestore, onDelete, onClear, onExport }) {
+function RunComparison({ runs, onClear }) {
+  if (runs.length !== 2) return null;
+  const [a, b] = runs;
+  const value = (run, getter) => {
+    const v = getter(run);
+    return v == null || v === '' ? '—' : String(v);
+  };
+  const outcomeOf = (run) => run.result?.outcome?.label || (run.result?.ok ? '成功' : '失敗');
+  const envOf = (run) => {
+    const e = run.environment;
+    if (!e) return '—';
+    return [
+      e.tlaTools?.implementation || e.tlaTools,
+      e.tlc,
+      e.dockerImage,
+      e.rootless == null ? null : (e.rootless ? 'rootless' : 'rootful'),
+      e.jarHash ? `jar ${shortHash(e.jarHash, 8)}` : null,
+    ].filter(Boolean).join(' · ') || '—';
+  };
+  const hash = (run) => run.snapshotHash || computeSnapshotHash(run);
+  const rows = [
+    ['実行時刻', new Date(a.at).toLocaleString(), new Date(b.at).toLocaleString()],
+    ['判定', outcomeOf(a), outcomeOf(b)],
+    ['生成状態', value(a, (r) => r.result?.stats?.generated), value(b, (r) => r.result?.stats?.generated)],
+    ['到達状態', value(a, (r) => r.result?.stats?.distinct), value(b, (r) => r.result?.stats?.distinct)],
+    ['探索深さ', value(a, (r) => r.result?.stats?.depth), value(b, (r) => r.result?.stats?.depth)],
+    ['時間', value(a, (r) => r.result?.stats?.seconds != null ? `${r.result.stats.seconds}s` : null), value(b, (r) => r.result?.stats?.seconds != null ? `${r.result.stats.seconds}s` : null)],
+    ['モード', value(a, (r) => r.options?.mode), value(b, (r) => r.options?.mode)],
+    ['スナップショット', `#${shortHash(hash(a))}`, `#${shortHash(hash(b))}`],
+    ['環境', envOf(a), envOf(b)],
+  ];
+  const optionDiffs = diffOptions(a.options, b.options);
+  const fileDiffs = diffFileNames(a.files, b.files);
+  const fmt = (v) => (v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v));
+  const filesChanged = fileDiffs.added.length + fileDiffs.removed.length + fileDiffs.changed.length > 0;
+
+  return (
+    <div className="run-compare">
+      <div className="compare-head">
+        <span>実行の比較</span>
+        <span className="compare-hash">
+          {hash(a) === hash(b) ? '同一スナップショット' : 'スナップショットが異なります'}
+        </span>
+        <div className="spacer" />
+        <button className="tool" onClick={onClear}>解除</button>
+      </div>
+      <div className="compare-titles">
+        <span>{a.label}</span>
+        <span>{b.label}</span>
+      </div>
+      <table className="compare-table">
+        <tbody>
+          {rows.map(([label, left, right]) => (
+            <tr key={label} className={left !== right ? 'diff' : ''}>
+              <th>{label}</th>
+              <td>{left}</td>
+              <td>{right}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(optionDiffs.length > 0 || filesChanged) && (
+        <div className="compare-diffs">
+          {optionDiffs.length > 0 && (
+            <>
+              <b>オプション差分</b>
+              <ul>
+                {optionDiffs.map((d) => (
+                  <li key={d.key}>
+                    <code>{d.label}</code>: {fmt(d.a)} → {fmt(d.b)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {filesChanged && (
+            <>
+              <b>ファイル差分</b>
+              <ul>
+                {fileDiffs.changed.length > 0 && <li>変更: {fileDiffs.changed.join(', ')}</li>}
+                {fileDiffs.added.length > 0 && <li>追加: {fileDiffs.added.join(', ')}</li>}
+                {fileDiffs.removed.length > 0 && <li>削除: {fileDiffs.removed.join(', ')}</li>}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryPanel({
+  runs, selected, compareIds, compareRuns, onShow, onRerun, onRestore, onDelete,
+  onClear, onExport, onImport, onToggleCompare, onClearCompare,
+}) {
+  const fileInputRef = useRef(null);
   return (
     <div className="history-panel">
       <div className="history-head">
         <span>実行履歴（最大 20 件）</span>
         <div className="spacer" />
+        <button className="tool" onClick={() => fileInputRef.current?.click()}>インポート</button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImport(file);
+            e.target.value = '';
+          }}
+        />
         <button className="tool" onClick={onClear} disabled={runs.length === 0}>すべて削除</button>
       </div>
+
+      <RunComparison runs={compareRuns} onClear={onClearCompare} />
+
       {runs.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon info">◷</div>
@@ -2058,21 +2388,36 @@ function HistoryPanel({ runs, selected, onShow, onRerun, onRestore, onDelete, on
       ) : (
         runs.map((run) => (
           <div key={run.id} className={`history-item ${selected?.id === run.id ? 'active' : ''}`}>
+            <label className="compare-pick" title="比較に追加（2 件まで）">
+              <input
+                type="checkbox"
+                checked={compareIds.includes(run.id)}
+                onChange={() => onToggleCompare(run)}
+              />
+            </label>
             <button className="history-main" onClick={() => onShow(run)}>
               <span className={`hist-status ${run.result?.ok ? 'ok' : 'err'}`}>{run.result?.ok ? '✓' : '✕'}</span>
               <span className="hist-label">{run.label}</span>
               <span className="hist-meta">
                 {new Date(run.at).toLocaleString()} · {run.result?.stats?.distinct ?? '—'} states
               </span>
+              {run.snapshotHash && (
+                <span className="hist-hash" title={`スナップショット ${run.snapshotHash}`}>
+                  #{shortHash(run.snapshotHash, 8)}
+                </span>
+              )}
               {run.environment?.dockerImage && (
-                <span className="history-env">
+                <span
+                  className="history-env"
+                  title={JSON.stringify(run.environment, null, 2)}
+                >
                   {run.environment.rootless ? 'rootless' : 'rootful'}
                 </span>
               )}
             </button>
             <span className="history-actions">
               <button onClick={() => onShow(run)}>結果</button>
-              <button onClick={() => onRerun(run)}>再実行</button>
+              <button onClick={() => onRerun(run)} title="同じ構成で再実行">再実行</button>
               <button onClick={() => onRestore(run)}>復元</button>
               <button onClick={() => onExport(run)}>JSON</button>
               <button onClick={() => onDelete(run)}>×</button>
@@ -2093,7 +2438,7 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.6';
+  const studio = v?.studio || '0.2.7';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2101,10 +2446,12 @@ function AboutModal({ info, health, onClose }) {
     ['TLC build', v?.tlc || '—'],
     ['TLA+ jar build', tlaTools?.build || '—'],
     ['TLA+ git revision', tlaTools?.git || '—'],
+    ['TLA+ jar SHA-256', tlaTools?.sha256 || '—'],
     ['Docker image', docker?.image || '—'],
     ['Docker image ID', docker?.id || '—'],
     ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
     ['Cgroup', docker?.cgroup ? `v${docker.cgroup.version} / ${docker.cgroup.driver}` : '—'],
+    ['SBOM', v?.sbom ? `${v.sbom}（Release 添付）` : '—'],
     ['Server Node.js', info?.node || '—'],
     ['API', window.location.origin + '/api'],
   ];

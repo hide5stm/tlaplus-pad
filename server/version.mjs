@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +34,7 @@ function tlcBuildFromManifest(manifest) {
 }
 
 export async function readVersions() {
-  let studio = '0.2.6';
+  let studio = '0.2.7';
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8'));
     studio = pkg.version || studio;
@@ -42,6 +43,12 @@ export async function readVersions() {
   }
 
   const manifest = await readManifest();
+  let sha256 = null;
+  try {
+    sha256 = createHash('sha256').update(await fs.readFile(JAR)).digest('hex');
+  } catch {
+    // jar is missing; /api/health reports that separately
+  }
   return {
     studio,
     tlaTools: {
@@ -49,7 +56,9 @@ export async function readVersions() {
       implementation: manifest['Implementation-Version'] || '2.0 2026-12-13',
       build: manifest['Build-TimeStamp'] || '2026-12-13T19:00:36.848Z',
       git: manifest['X-Git-ShortRevision'] || '5b5eae3',
+      sha256,
     },
     tlc: tlcBuildFromManifest(manifest),
+    sbom: 'sbom.spdx.json',
   };
 }

@@ -16,12 +16,12 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | ナビゲーション | `F12` / Ctrl+クリックで定義へ、`Shift+F12` で参照検索、`F2` でワークスペース内リネーム。アウトライン表示 |
 | エディタ | コメント切替（`Ctrl-/`）、コード折りたたみ、検索、複数ファイルごとの undo 履歴 |
 | PlusCal 変換 | C-syntax を TLA+ に一括変換し、「生成 TLA+」タブに表示 |
-| **トレースエクスプローラ** | 反例の状態を前後移動、変数差分の強調、アクションから PlusCal ラベル／TLA+ 演算子へジャンプ、生データ表示 |
+| **トレースエクスプローラ** | 反例の状態を前後移動、変数差分の強調と「変更のみ」フィルタ、状態遷移一覧、アクションから PlusCal ラベル／生成 TLA+ の該当行へジャンプ、生データ表示、JSON エクスポート |
 | **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize |
 | **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
 | **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
 | **モデル設定 GUI** | `.cfg` をフォームで編集（SPECIFICATION / INIT / NEXT、定数、不変条件、プロパティ、SYMMETRY、CHECK_DEADLOCK など）。テキスト編集へ切替可能 |
-| **実行履歴** | 直近 20 実行を IndexedDB に保存。結果・反例・ログ・構成を再表示、再実行、復元、JSON エクスポート |
+| **実行履歴** | 直近 20 実行を IndexedDB に保存。結果・反例・ログ・構成を再表示、再実行、復元、JSON エクスポート／インポート、スナップショットハッシュ、2 実行の比較、環境メタデータ |
 | **Docker サンドボックス** | ネットワーク遮断、read-only rootfs、非特権ユーザー、cap-drop ALL、メモリ / CPU / PID 制限 |
 | **Emacs キーバインド** | Ctrl-p/n/b/f/a/e、Ctrl-k → Ctrl-y の kill ring、Ctrl-v ページ送り、Ctrl-w/Alt-w、`Alt-<` / `Alt->`。オプションで無効化可能 |
 | **バージョン表示** | ヘッダーに常時表示、ロゴホバーでポップアップ、About モーダルに TLA+ Pad / TLA+ Tools / TLC / Docker の情報 |
@@ -148,9 +148,9 @@ npm run docker:up
 1. 左のファイル一覧で `.tla` / `.cfg` を選択。**▶** が検証対象、**✓** が使用する設定
 2. **補完 / Lint / ナビゲーション** — `Ctrl+Space`、`F12`、`Shift+F12`、アウトラインタブ
 3. **検証実行** — `Ctrl+Enter`。TLC の統計・ログ・反例を表示
-4. **トレース** — 反例の状態を `←/→` で移動。変更された変数を強調、アクション名をクリックで元のラベルへ
+4. **トレース** — 反例の状態を `←/→` で移動。変更された変数を強調、「変更のみ」で差分だけ表示、遷移一覧から状態へ移動、`TLA+` ボタンで生成 TLA+ の該当行へ
 5. **モデル** — cfg をフォーム編集して「適用」。定数や不変条件を変更して再実行
-6. **履歴** — 過去の実行を再表示・再実行・復元・JSON 出力
+6. **履歴** — 過去の実行を再表示・再実行・復元・JSON 入出力。2 件を選択するとスナップショット／環境／オプション差分を比較
 7. **オプション** — Simulation / DFS / カバレッジ / デッドロック検査 / 状態グラフ生成などを設定
 8. **式の評価** — モデルタブで定数式や初期状態の変数を評価
 9. **ZIP 入出力** — ZIP 内の `.tla` / `.cfg` を一括インポート、ワークスペース全体を ZIP エクスポート
@@ -244,9 +244,9 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.6` を常時表示
+- ヘッダーのタイトル横に `v0.2.7` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
-- **About** ボタンで、TLA+ Tools のビルド日時・git revision、Docker イメージ ID、サンドボックス分離設定、Node.js バージョンなどを表示
+- **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、Docker イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
 ![About](web/test/shot-about.png)
 
@@ -278,7 +278,7 @@ cp specs/Counter.tla /tmp/Counter.tla
 
 `options`: `workers`, `timeoutSec`, `memoryMb`, `mode` (`bfs` / `simulate` / `dfs`), `depth`, `simulations`, `dfidDepth`, `seed`, `coverageMin`, `maxSetSize`, `checkDeadlock`, `continueOnViolation`, `diffTrace`。
 
-`/api/verify` のイベント: `status` / `log` / `translations` / `result`。`result` には `stats`, `trace`, `traceData`（構造化トレース）, `coverage`, `options`, `diagnostics` が含まれます。
+`/api/verify` のイベント: `status` / `log` / `translations` / `result`。`result` には `stats`, `trace`, `traceData`（構造化トレース）, `translated`, `outcome`, `exhaustive`, `conclusive`, `coverage`, `options`, `diagnostics` が含まれます。
 
 ## テスト
 

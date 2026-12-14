@@ -368,6 +368,7 @@ app.post('/api/verify', async (req, res) => {
       error: summary.error,
       errors: summary.errors,
       stats: summary.stats,
+      translated: translations[ws.main] || '',
       outcome: outcomeInfo,
       exhaustive: outcomeInfo?.exhaustive,
       conclusive: outcomeInfo?.conclusive,

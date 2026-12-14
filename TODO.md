@@ -48,11 +48,22 @@
 - [x] バージョン 0.2.6 / タグ / Release
 - [x] 上流 JAR の差し替えに備え、既知の複数 SHA-256 を許容
 
+## v0.2.7（対応済み）
+
+- [x] 反例トレースに状態遷移一覧（from → action → to）を追加
+- [x] 「変更のみ」フィルタで遷移ごとの差分変数だけを表示
+- [x] アクションから生成 TLA+ の該当行へジャンプ（履歴表示にも対応）
+- [x] 生トレースにも遷移情報を生成し、JSON エクスポートに含める
+- [x] 実行バンドル（spec / cfg / options / result / 環境）の JSON エクスポート・インポート
+- [x] 実行履歴にスナップショットハッシュを保存・表示
+- [x] 実行環境に TLA+ JAR SHA-256 と SBOM 名を記録し、About / 比較画面に表示
+- [x] 2 実行の比較（判定・状態数・深さ・モード・環境・スナップショット・オプション／ファイル差分）
+- [x] スナップショットハッシュと比較ロジックのユニットテスト
+- [x] バージョン 0.2.7 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
-- [#15 Verification result semantics and trace analysis](https://github.com/hide5stm/tlaplus-pad/issues/15)
 - [#16 Large TLA+ specifications and resource governance](https://github.com/hide5stm/tlaplus-pad/issues/16)
-- [#17 Reproducibility and run export/import](https://github.com/hide5stm/tlaplus-pad/issues/17)
 - [#18 Editor UX: scoped navigation, formatting, command palette](https://github.com/hide5stm/tlaplus-pad/issues/18)
 - [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
 - [#20 Use an immutable source for TLA+ Tools](https://github.com/hide5stm/tlaplus-pad/issues/20)

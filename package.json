@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "type": "module",
   "engines": {
@@ -19,7 +19,8 @@
     "test:e2e": "node web/test/e2e.mjs",
     "test:package": "npm test --workspace @tlaplus-pad/emacs-codemirror",
     "test:server": "node --test server/test/*.test.js",
-    "test:unit": "npm run test:server && npm run test:package",
+    "test:web": "node --test web/test/*.test.js",
+    "test:unit": "npm run test:server && npm run test:web && npm run test:package",
     "docker:build": "docker build -t tlaplus-pad-jre:17 docker",
     "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
     "tools:fetch": "bash scripts/fetch-tla2tools.sh",
