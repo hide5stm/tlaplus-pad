@@ -76,7 +76,14 @@ npm run docker:up
 The `rootless` job in `.github/workflows/ci.yml` starts rootless Docker on a
 GitHub-hosted runner with
 [`ScribeMD/rootless-docker`](https://github.com/ScribeMD/rootless-docker)
-(pinned by commit SHA), then runs the complete Compose flow:
+(pinned by commit SHA). On Ubuntu 24.04 the job first disables the AppArmor
+restriction on unprivileged user namespaces:
+
+```bash
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+It then runs the complete Compose flow:
 
 1. `docker info` reports rootless mode and a cgroup version.
 2. `npm run docker:up` detects rootless Docker and writes `.env` with

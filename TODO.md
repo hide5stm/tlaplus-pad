@@ -98,6 +98,17 @@
 - [x] `THIRD_PARTY_NOTICES.md` と `docs/tla-tools-source.md` を更新
 - [x] バージョン 0.2.10 / タグ / Release
 
+## v0.2.11（対応済み）
+
+- [x] GitHub Actions に rootless Docker ジョブを追加
+- [x] Ubuntu 24.04 の AppArmor 制限を解除して rootlesskit を起動
+- [x] rootless 判定を Docker と `/api/health` の両方で検証
+- [x] socket-proxy 経由の Compose smoke test を実行
+- [x] rootless Compose 上で E2E 93 項目を実行
+- [x] 失敗時に Docker context / info / Compose logs / runtime を出力
+- [x] `scripts/rootless-check.mjs` を追加
+- [x] バージョン 0.2.11 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
-- [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
+現在、未対応の Issue はありません。
