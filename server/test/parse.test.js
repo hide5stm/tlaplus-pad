@@ -102,4 +102,18 @@ test('parseJsonTrace converts TLC json traces', () => {
   assert.equal(trace.transitions[0].to, 2);
   assert.equal(trace.transitions[0].name, 'Next');
   assert.equal(trace.states[1].variables[0].value, '1');
+  assert.equal(trace.summarized, false);
+  assert.equal(trace.totalStates, 2);
+});
+
+test('parseJsonTrace summarizes very large traces', () => {
+  const states = Array.from({ length: 10 }, (_, i) => [i + 1, { x: i }]);
+  const actions = states.slice(1).map((s, i) => [[i + 1, {}], { name: 'Next', location: { module: 'M', beginLine: 5, beginColumn: 1 } }, [s[0], {}]]);
+  const trace = parseJsonTrace(JSON.stringify({ vars: ['x'], counterexample: { state: states, action: actions } }), { maxStates: 4 });
+  assert.equal(trace.summarized, true);
+  assert.equal(trace.totalStates, 10);
+  assert.equal(trace.states.length, 4);
+  assert.equal(trace.omittedStates, 6);
+  assert.deepEqual(trace.states.map((s) => s.index), [1, 2, 9, 10]);
+  assert.ok(trace.transitions.every((t) => t.from !== 2 || t.to !== 9));
 });

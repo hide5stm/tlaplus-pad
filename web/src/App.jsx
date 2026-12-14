@@ -93,7 +93,7 @@ function loadWorkspace() {
 function loadPrefs() {
   try {
     return {
-      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
+      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
       mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
       coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
       continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
@@ -101,7 +101,7 @@ function loadPrefs() {
     };
   } catch {
     return {
-      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024,
+      sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
       mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
       coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
       continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
@@ -149,6 +149,7 @@ export default function App() {
   const [workers, setWorkers] = useState(initialPrefs.workers);
   const [timeoutSec, setTimeoutSec] = useState(initialPrefs.timeoutSec);
   const [memoryMb, setMemoryMb] = useState(initialPrefs.memoryMb);
+  const [diskMb, setDiskMb] = useState(initialPrefs.diskMb);
   const [split, setSplit] = useState(54);
   const [alert, setAlert] = useState(null);
   const [symbolIndex, setSymbolIndex] = useState([]);
@@ -216,9 +217,13 @@ export default function App() {
   const cfgFiles = files.filter((f) => f.name.endsWith('.cfg'));
   const cfgModel = cfgFile ? parseConfig(cfgFile.content) : null;
   const cfgWarnings = cfgModel ? validateConfig(cfgModel) : [];
-  const traceCount = result?.traceData?.states?.length || result?.trace?.length || 0;
+  const traceCount = result?.traceData?.totalStates
+    || result?.traceData?.states?.length
+    || result?.traceSummary?.totalStates
+    || result?.trace?.length
+    || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.7';
+  const studioVersion = versions?.studio || '0.2.8';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -241,10 +246,10 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem(LS_PREFS, JSON.stringify({
-      sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+      sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
       coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
     }));
-  }, [sample, workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+  }, [sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
     coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode]);
 
   const refreshHistory = useCallback(async () => {
@@ -756,9 +761,52 @@ export default function App() {
   }, [running, applyServerDiagnostics, refreshHistory, healthInfo]);
 
   const runOptions = () => ({
-    workers, timeoutSec, memoryMb, mode, depth, simulations, dfidDepth, seed,
+    workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
     coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph,
   });
+
+  const applyPreset = (key) => {
+    if (!key) return;
+    setDumpGraph(false);
+    if (key === 'standard') {
+      setWorkers(2);
+      setTimeoutSec(60);
+      setMemoryMb(1024);
+      setDiskMb(1024);
+      setMode('bfs');
+      setDepth(100);
+      setSimulations(100);
+      setDfidDepth(4);
+      setMaxSetSize(0);
+      setStatus({ kind: 'idle', message: 'プリセット適用: 標準' });
+    } else if (key === 'large-bfs') {
+      setWorkers(8);
+      setTimeoutSec(1800);
+      setMemoryMb(4096);
+      setDiskMb(4096);
+      setMode('bfs');
+      setMaxSetSize(0);
+      setContinueOnViolation(false);
+      setStatus({ kind: 'idle', message: 'プリセット適用: 大規模 BFS（8M 規模の目安）' });
+    } else if (key === 'simulation') {
+      setWorkers(8);
+      setTimeoutSec(600);
+      setMemoryMb(2048);
+      setDiskMb(1024);
+      setMode('simulate');
+      setDepth(100);
+      setSimulations(10000);
+      setStatus({ kind: 'idle', message: 'プリセット適用: Simulation 10,000 traces' });
+    } else if (key === 'deep-dfs') {
+      setWorkers(4);
+      setTimeoutSec(600);
+      setMemoryMb(2048);
+      setDiskMb(1024);
+      setMode('dfs');
+      setDfidDepth(50);
+      setStatus({ kind: 'idle', message: 'プリセット適用: DFS 深さ 50' });
+    }
+  };
 
   const onRun = useCallback(() => {
     if (running) return;
@@ -774,7 +822,7 @@ export default function App() {
       runOptions(),
       { label: mainFile.name },
     );
-  }, [running, mainFile, cfgFile, startRun, workers, timeoutSec, memoryMb, mode, depth,
+  }, [running, mainFile, cfgFile, startRun, workers, timeoutSec, memoryMb, diskMb, mode, depth,
     simulations, dfidDepth, seed, coverageMin, maxSetSize, checkDeadlock,
     continueOnViolation, diffTrace, dumpGraph]);
 
@@ -797,6 +845,7 @@ export default function App() {
     if (o.workers != null) setWorkers(o.workers);
     if (o.timeoutSec != null) setTimeoutSec(o.timeoutSec);
     if (o.memoryMb != null) setMemoryMb(o.memoryMb);
+    if (o.diskMb != null) setDiskMb(o.diskMb);
     if (o.mode) setMode(o.mode);
     if (o.depth != null) setDepth(o.depth);
     if (o.simulations != null) setSimulations(o.simulations);
@@ -1259,7 +1308,14 @@ export default function App() {
     if (!result) return;
     const trace = buildTrace(result);
     const data = trace
-      ? { states: trace.states, transitions: trace.transitions, format: trace.raw ? 'text' : 'json' }
+      ? {
+        states: trace.states,
+        transitions: trace.transitions,
+        format: trace.raw ? 'text' : 'json',
+        summarized: trace.summarized,
+        totalStates: trace.totalStates,
+        omittedStates: trace.omittedStates,
+      }
       : { states: [], transitions: [], format: 'none' };
     const payload = {
       generatedAt: new Date().toISOString(),
@@ -1359,13 +1415,13 @@ export default function App() {
         <label className="mini">
           timeout
           <select value={timeoutSec} onChange={(e) => setTimeoutSec(Number(e.target.value))}>
-            {[15, 30, 60, 120, 300].map((n) => <option key={n} value={n}>{n}s</option>)}
+            {[15, 30, 60, 120, 300, 900, 1800, 3600].map((n) => <option key={n} value={n}>{n}s</option>)}
           </select>
         </label>
         <label className="mini">
           heap
           <select value={memoryMb} onChange={(e) => setMemoryMb(Number(e.target.value))}>
-            {[512, 1024, 2048, 4096].map((n) => <option key={n} value={n}>{n}MB</option>)}
+            {[512, 1024, 2048, 4096, 6144, 8192].map((n) => <option key={n} value={n}>{n}MB</option>)}
           </select>
         </label>
         <button
@@ -1389,6 +1445,9 @@ export default function App() {
           seed={seed} setSeed={setSeed}
           coverageMin={coverageMin} setCoverageMin={setCoverageMin}
           maxSetSize={maxSetSize} setMaxSetSize={setMaxSetSize}
+          diskMb={diskMb} setDiskMb={setDiskMb}
+          limits={healthInfo?.limits}
+          onPreset={applyPreset}
           checkDeadlock={checkDeadlock} setCheckDeadlock={setCheckDeadlock}
           continueOnViolation={continueOnViolation} setContinueOnViolation={setContinueOnViolation}
           diffTrace={diffTrace} setDiffTrace={setDiffTrace}
@@ -1739,11 +1798,29 @@ function ReferencePanel({ data, onJump }) {
 function OptionsBar({
   mode, setMode, depth, setDepth, simulations, setSimulations, dfidDepth, setDfidDepth,
   seed, setSeed, coverageMin, setCoverageMin, maxSetSize, setMaxSetSize,
+  diskMb, setDiskMb, limits, onPreset,
   checkDeadlock, setCheckDeadlock, continueOnViolation, setContinueOnViolation,
   diffTrace, setDiffTrace, dumpGraph, setDumpGraph, emacsMode, setEmacsMode, onClose,
 }) {
+  const maxMemory = limits?.maxMemoryMb || 8192;
+  const maxTimeout = limits?.maxTimeoutSec || 3600;
+  const maxDisk = limits?.maxDiskMb || 4096;
+  const maxTraceStates = limits?.maxTraceStates || 5000;
   return (
     <div className="options-bar">
+      <label>プリセット
+        <select
+          className="preset-select"
+          value=""
+          onChange={(e) => { onPreset(e.target.value); e.target.value = ''; }}
+        >
+          <option value="">選択…</option>
+          <option value="standard">標準</option>
+          <option value="large-bfs">大規模 BFS（8M 規模）</option>
+          <option value="simulation">Simulation 10,000</option>
+          <option value="deep-dfs">DFS 深さ 50</option>
+        </select>
+      </label>
       <label>探索モード
         <select value={mode} onChange={(e) => setMode(e.target.value)}>
           <option value="bfs">BFS（全状態探索）</option>
@@ -1778,6 +1855,17 @@ function OptionsBar({
       <label>maxSetSize
         <input className="narrow" type="number" min="0" value={maxSetSize} onChange={(e) => setMaxSetSize(Number(e.target.value))} />
       </label>
+      <label title={`1 実行あたりの runtime/ 使用量。上限 ${maxDisk}MB、超過時は TLC を停止します`}>
+        ディスク上限 (MB)
+        <input
+          type="number"
+          min="16"
+          max={maxDisk}
+          step="256"
+          value={diskMb}
+          onChange={(e) => setDiskMb(Number(e.target.value))}
+        />
+      </label>
       <label className="check">
         <input type="checkbox" checked={checkDeadlock} onChange={(e) => setCheckDeadlock(e.target.checked)} />
         デッドロック検査
@@ -1798,6 +1886,9 @@ function OptionsBar({
         <input type="checkbox" checked={emacsMode} onChange={(e) => setEmacsMode(e.target.checked)} />
         Emacs キーバインド
       </label>
+      <span className="options-limit-note" title="サーバー / コンテナ側の上限">
+        上限: heap {maxMemory}MB · timeout {maxTimeout}s · disk {maxDisk}MB · trace {maxTraceStates.toLocaleString()} 状態
+      </span>
       <div className="spacer" />
       <button className="tool" onClick={onClose}>閉じる</button>
     </div>
@@ -1817,7 +1908,14 @@ function buildTrace(result) {
         changes: diffVariables(fromState, toState),
       };
     });
-    return { states, transitions, raw: false };
+    return {
+      states,
+      transitions,
+      raw: false,
+      summarized: Boolean(result.traceData.summarized),
+      totalStates: result.traceData.totalStates ?? states.length,
+      omittedStates: result.traceData.omittedStates ?? 0,
+    };
   }
   if (result.trace?.length) {
     const states = result.trace.map((s) => ({
@@ -1826,13 +1924,25 @@ function buildTrace(result) {
       lines: s.lines || [],
       action: s.action || null,
     }));
-    const transitions = states.slice(1).map((s, i) => ({
-      from: states[i].index,
-      to: s.index,
-      ...(s.action || {}),
-      changes: diffVariables(states[i], s),
-    }));
-    return { states, transitions, raw: true };
+    const summary = result.traceSummary || {};
+    const transitions = states.slice(1).flatMap((s, i) => {
+      const previous = states[i];
+      if (summary.summarized && s.index !== previous.index + 1) return [];
+      return [{
+        from: previous.index,
+        to: s.index,
+        ...(s.action || {}),
+        changes: diffVariables(previous, s),
+      }];
+    });
+    return {
+      states,
+      transitions,
+      raw: true,
+      summarized: Boolean(summary.summarized),
+      totalStates: summary.totalStates ?? states.length,
+      omittedStates: summary.omittedStates ?? 0,
+    };
   }
   return null;
 }
@@ -1983,6 +2093,13 @@ function TracePanel({ result, traceIndex, setTraceIndex, onJumpAction, onJumpTra
         <div className="trace-history-note">
           履歴の実行結果を表示中: {runMeta.label}
           {runMeta.hash && <span className="trace-hash"> #{shortHash(runMeta.hash, 10)}</span>}
+        </div>
+      )}
+
+      {trace.summarized && (
+        <div className="trace-summary">
+          大きいトレースのため {trace.states.length.toLocaleString()} / {trace.totalStates.toLocaleString()} 状態を表示
+          （{trace.omittedStates.toLocaleString()} 状態を省略）
         </div>
       )}
 
@@ -2438,7 +2555,8 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
-  const studio = v?.studio || '0.2.7';
+  const limits = info?.limits;
+  const studio = v?.studio || '0.2.8';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2452,6 +2570,10 @@ function AboutModal({ info, health, onClose }) {
     ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
     ['Cgroup', docker?.cgroup ? `v${docker.cgroup.version} / ${docker.cgroup.driver}` : '—'],
     ['SBOM', v?.sbom ? `${v.sbom}（Release 添付）` : '—'],
+    ['実行上限', limits
+      ? `heap ${limits.maxMemoryMb}MB / timeout ${limits.maxTimeoutSec}s / disk ${limits.maxDiskMb}MB`
+      : '—'],
+    ['トレース上限', limits ? `${limits.maxTraceStates.toLocaleString()} 状態 / ${limits.traceFileMb}MB` : '—'],
     ['Server Node.js', info?.node || '—'],
     ['API', window.location.origin + '/api'],
   ];
@@ -2573,6 +2695,7 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
             {result.options.mode === 'simulate' ? 'Simulation' : result.options.mode === 'dfs' ? 'DFS' : 'BFS'}
           </span>
           <span>workers {result.options.workers}</span>
+          {result.options.diskMb != null && <span>disk {result.options.diskMb}MB</span>}
           {result.options.mode === 'simulate' && (
             <span>depth {result.options.depth} · {result.options.simulations} traces</span>
           )}

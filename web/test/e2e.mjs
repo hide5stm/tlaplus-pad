@@ -239,6 +239,21 @@ await page.locator('.top-actions select').selectOption('counter');
 await page.waitForTimeout(400);
 await page.getByRole('button', { name: /オプション/ }).click();
 check('TLC オプションが開く', await page.locator('.options-bar').isVisible());
+const presetSelect = page.locator('.options-bar label', { hasText: 'プリセット' }).locator('select');
+check('大規模実行プリセットが選択できる', await presetSelect.isVisible());
+await presetSelect.selectOption('large-bfs');
+await page.waitForTimeout(200);
+const presetWorkers = await page.locator('.mini', { hasText: 'workers' }).locator('select').inputValue();
+const presetTimeout = await page.locator('.mini', { hasText: 'timeout' }).locator('select').inputValue();
+const presetHeap = await page.locator('.mini', { hasText: 'heap' }).locator('select').inputValue();
+check('大規模 BFS プリセットが resources を設定する',
+  presetWorkers === '8' && presetTimeout === '1800' && presetHeap === '4096',
+  `workers=${presetWorkers} timeout=${presetTimeout} heap=${presetHeap}`);
+await page.screenshot({ path: OUT + 'shot-large-options.png' });
+const diskInput = page.locator('.options-bar label', { hasText: 'ディスク上限' }).locator('input');
+check('ディスク上限を設定できる', (await diskInput.inputValue()) === '4096' && (await diskInput.getAttribute('max')) === '4096');
+await presetSelect.selectOption('standard');
+await page.waitForTimeout(200);
 const coverageInput = page.locator('.options-bar label', { hasText: 'カバレッジ' }).locator('input');
 await coverageInput.fill('1');
 await page.getByRole('button', { name: '閉じる', exact: true }).click();

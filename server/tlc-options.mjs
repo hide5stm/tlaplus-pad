@@ -1,3 +1,5 @@
+import { LIMITS } from './limits.mjs';
+
 function clampInt(value, fallback, lo, hi) {
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n)) return fallback;
@@ -8,8 +10,9 @@ export function normalizeOptions(input = {}) {
   const mode = ['bfs', 'simulate', 'dfs'].includes(input.mode) ? input.mode : 'bfs';
   return {
     workers: clampInt(input.workers, 2, 1, 8),
-    timeoutSec: clampInt(input.timeoutSec, 60, 5, 300),
-    memoryMb: clampInt(input.memoryMb, 1024, 256, 4096),
+    timeoutSec: clampInt(input.timeoutSec, 60, 5, LIMITS.maxTimeoutSec),
+    memoryMb: clampInt(input.memoryMb, 1024, 256, LIMITS.maxMemoryMb),
+    diskMb: clampInt(input.diskMb, LIMITS.defaultDiskMb, 16, LIMITS.maxDiskMb),
     mode,
     depth: clampInt(input.depth, 100, 1, 100_000),
     simulations: clampInt(input.simulations, 100, 1, 100_000),

@@ -1,6 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import path from 'node:path';
 import { JAR, RUNTIME_DIR } from './java.mjs';
+import { LIMITS } from './limits.mjs';
 
 export const IMAGE = process.env.TLA_IMAGE || 'tlaplus-pad-jre:17';
 const CONTAINER_JAR = '/opt/tla2tools.jar';
@@ -106,6 +107,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     onChild = null,
     memoryMb = 1024,
     workers = 2,
+    maxDiskMb = LIMITS.defaultDiskMb,
     signal = null,
   } = opts;
 
@@ -114,9 +116,12 @@ export async function runJvm(mainClass, args, opts = {}) {
   const name = `tlaplus-pad-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   const gid = typeof process.getgid === 'function' ? process.getgid() : null;
-  const containerMemory = Math.max(384, Math.min(8192, memoryMb + 384));
+  const containerMemory = Math.max(
+    384,
+    Math.min(LIMITS.maxMemoryMb + LIMITS.containerOverheadMb, memoryMb + LIMITS.containerOverheadMb),
+  );
   const cpus = Math.max(1, Math.min(workers || 2, 8));
-  const maxDiskMb = Number(process.env.TLC_MAX_DISK_MB || 512);
+  const diskLimitMb = Math.max(16, Number(maxDiskMb) || LIMITS.defaultDiskMb);
 
   const dockerArgs = [
     'run', '--rm', '--name', name,
@@ -132,7 +137,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     '--pids-limit', '256',
     '--ulimit', 'core=0',
     '--ulimit', 'nofile=2048',
-    '--ulimit', `fsize=${Math.max(64, maxDiskMb) * 1024 * 1024}`,
+    '--ulimit', `fsize=${diskLimitMb * 1024 * 1024}`,
     '--stop-timeout', '1',
     ...(uid !== null && !rootless ? ['--user', `${uid}:${gid ?? uid}`] : []),
     '-v', `${path.join(HOST_RUNTIME_DIR, path.basename(runDir))}:${CONTAINER_WORK}:rw`,
@@ -164,12 +169,12 @@ export async function runJvm(mainClass, args, opts = {}) {
 
     let diskExceeded = false;
     let diskTimer = null;
-    if (maxDiskMb > 0) {
+    if (diskLimitMb > 0) {
       diskTimer = setInterval(() => {
         execFile('du', ['-sm', runDir], (err, stdout) => {
           if (err || diskExceeded) return;
           const mb = Number.parseInt(stdout, 10);
-          if (Number.isFinite(mb) && mb > maxDiskMb) {
+          if (Number.isFinite(mb) && mb > diskLimitMb) {
             diskExceeded = true;
             killContainer();
           }

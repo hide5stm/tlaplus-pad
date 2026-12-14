@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,6 +21,7 @@
     "test:server": "node --test server/test/*.test.js",
     "test:web": "node --test web/test/*.test.js",
     "test:unit": "npm run test:server && npm run test:web && npm run test:package",
+    "bench:8m": "node scripts/bench-large8m.mjs",
     "docker:build": "docker build -t tlaplus-pad-jre:17 docker",
     "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
     "tools:fetch": "bash scripts/fetch-tla2tools.sh",

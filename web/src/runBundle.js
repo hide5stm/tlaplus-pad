@@ -44,6 +44,7 @@ export const OPTION_LABELS = {
   workers: 'workers',
   timeoutSec: 'タイムアウト',
   memoryMb: 'メモリ上限',
+  diskMb: 'ディスク上限',
   mode: '探索モード',
   depth: '深さ',
   simulations: '試行回数',

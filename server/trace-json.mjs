@@ -12,7 +12,7 @@ function formatValue(value) {
   return String(value);
 }
 
-export function parseJsonTrace(text) {
+export function parseJsonTrace(text, { maxStates = 0 } = {}) {
   if (!text) return null;
   let data;
   try {
@@ -23,7 +23,7 @@ export function parseJsonTrace(text) {
   const counterexample = data?.counterexample;
   if (!counterexample || !Array.isArray(counterexample.state)) return null;
 
-  const states = counterexample.state.map((entry) => {
+  const allStates = counterexample.state.map((entry) => {
     const [index, vars] = entry;
     return {
       index,
@@ -35,7 +35,7 @@ export function parseJsonTrace(text) {
     };
   });
 
-  const transitions = Array.isArray(counterexample.action)
+  const allTransitions = Array.isArray(counterexample.action)
     ? counterexample.action.map((entry) => {
       const [fromState, action, toState] = entry;
       return {
@@ -51,5 +51,29 @@ export function parseJsonTrace(text) {
     })
     : [];
 
-  return { states, transitions, vars: data.vars ?? [] };
+  let states = allStates;
+  let transitions = allTransitions;
+  let summarized = false;
+  let omittedStates = 0;
+  if (maxStates > 0 && allStates.length > maxStates) {
+    summarized = true;
+    const head = Math.max(1, Math.floor(maxStates / 2));
+    const tail = Math.max(1, maxStates - head);
+    const keep = new Set([
+      ...allStates.slice(0, head).map((s) => s.index),
+      ...allStates.slice(-tail).map((s) => s.index),
+    ]);
+    states = allStates.filter((s) => keep.has(s.index));
+    transitions = allTransitions.filter((t) => keep.has(t.from) && keep.has(t.to));
+    omittedStates = allStates.length - states.length;
+  }
+
+  return {
+    states,
+    transitions,
+    vars: data.vars ?? [],
+    summarized,
+    totalStates: allStates.length,
+    omittedStates,
+  };
 }

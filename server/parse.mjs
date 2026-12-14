@@ -144,7 +144,7 @@ function classifyOutcome(output, errors, mode) {
   return outcome('unknown', { mode });
 }
 
-export function parseTlcResult(output, { mode = 'bfs' } = {}) {
+export function parseTlcResult(output, { mode = 'bfs', maxTraceStates = 0 } = {}) {
   const stats = {};
   const gen = output.match(/(\d+)\s+states generated,\s*(\d+)\s+distinct states found(?:,\s*(\d+)\s+states left on queue)?/);
   if (gen) {
@@ -173,7 +173,7 @@ export function parseTlcResult(output, { mode = 'bfs' } = {}) {
   const ok = errors.length === 0
     && (/Model checking completed\.\s*No error has been found\./i.test(output)
       || /Finished in\s+\d+s\s+at/.test(output));
-  const trace = parseTrace(output);
+  const trace = parseTrace(output, { maxStates: maxTraceStates });
   const outcomeInfo = classifyOutcome(output, errors, mode);
 
   return {
@@ -181,17 +181,22 @@ export function parseTlcResult(output, { mode = 'bfs' } = {}) {
     error: errors[0] || (ok ? null : 'TLC did not complete successfully'),
     errors,
     stats,
-    trace,
+    trace: trace.states,
+    traceSummary: {
+      summarized: trace.summarized,
+      totalStates: trace.totalStates,
+      omittedStates: trace.omittedStates,
+    },
     outcome: outcomeInfo,
     exhaustive: outcomeInfo.exhaustive,
     conclusive: outcomeInfo.conclusive,
   };
 }
 
-function parseTrace(output) {
+function parseTrace(output, { maxStates = 0 } = {}) {
   const lines = output.split(/\r?\n/);
   const start = lines.findIndex((l) => l.includes('The behavior up to this point is:'));
-  if (start < 0) return [];
+  if (start < 0) return { states: [], summarized: false, totalStates: 0, omittedStates: 0 };
   const trace = [];
   let current = null;
   for (let i = start + 1; i < lines.length; i++) {
@@ -205,11 +210,23 @@ function parseTrace(output) {
       current.lines.push(line);
     }
   }
-  return trace.map((s) => ({
+  const states = trace.map((s) => ({
     ...s,
     variables: parseVariables(s.lines),
     action: parseTraceAction(s.predicate),
   }));
+  if (maxStates > 0 && states.length > maxStates) {
+    const head = Math.max(1, Math.floor(maxStates / 2));
+    const tail = Math.max(1, maxStates - head);
+    const kept = [...states.slice(0, head), ...states.slice(-tail)];
+    return {
+      states: kept,
+      summarized: true,
+      totalStates: states.length,
+      omittedStates: states.length - kept.length,
+    };
+  }
+  return { states, summarized: false, totalStates: states.length, omittedStates: 0 };
 }
 
 function parseVariables(lines) {

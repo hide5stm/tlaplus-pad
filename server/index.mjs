@@ -8,6 +8,7 @@ import { outcome, parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } f
 import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
 import { parseJsonTrace } from './trace-json.mjs';
 import { readVersions } from './version.mjs';
+import { LIMITS } from './limits.mjs';
 import { createLimiter } from './limiter.js';
 import { mapCoverageText } from './line-map.js';
 import { runSucceeded } from './run-status.mjs';
@@ -76,6 +77,7 @@ app.get('/api/health', async (_req, res) => {
     versions: VERSIONS,
     node: process.version,
     docker,
+    limits: LIMITS,
     limiter: { active: limiter.active, queued: limiter.queued, maxActive: limiter.maxActive },
   });
 });
@@ -289,7 +291,7 @@ app.post('/api/verify', async (req, res) => {
     send({
       type: 'status',
       phase: 'run',
-      message: `TLC 起動 [${modeLabel}] (workers=${options.workers}, timeout=${options.timeoutSec}s, -Xmx${options.memoryMb}m)`,
+      message: `TLC 起動 [${modeLabel}] (workers=${options.workers}, timeout=${options.timeoutSec}s, -Xmx${options.memoryMb}m, disk=${options.diskMb}MB)`,
     });
     send({ type: 'translations', translations, main: ws.main });
 
@@ -299,9 +301,10 @@ app.post('/api/verify', async (req, res) => {
     const result = await runJvm('tlc2.TLC', tlcArgs, {
       runDir: dir,
       timeoutMs: options.timeoutSec * 1000,
-      maxOutput: 8_000_000,
+      maxOutput: LIMITS.outputMb * 1024 * 1024,
       memoryMb: options.memoryMb,
       workers: options.workers,
+      maxDiskMb: options.diskMb,
       signal,
       onChild: (c) => { child = c; if (aborted) c.kill(); },
       onLine: (stream, line) => {
@@ -311,7 +314,7 @@ app.post('/api/verify', async (req, res) => {
     });
 
     const output = `${result.stdout}\n${result.stderr}`;
-    const summary = parseTlcResult(output, { mode: options.mode });
+    const summary = parseTlcResult(output, { mode: options.mode, maxTraceStates: LIMITS.maxTraceStates });
     let outcomeInfo = summary.outcome;
     if (result.timedOut) {
       summary.error = `タイムアウト (${options.timeoutSec}秒) のため TLC を停止しました`;
@@ -332,8 +335,10 @@ app.post('/api/verify', async (req, res) => {
       try {
         const tracePath = path.join(dir, traceName);
         const traceStat = await fs.stat(tracePath);
-        if (traceStat.size <= 5_000_000) {
-          traceData = parseJsonTrace(await fs.readFile(tracePath, 'utf8'));
+        if (traceStat.size <= LIMITS.traceFileMb * 1024 * 1024) {
+          traceData = parseJsonTrace(await fs.readFile(tracePath, 'utf8'), {
+            maxStates: LIMITS.maxTraceStates,
+          });
         }
       } catch {
         traceData = null;
@@ -346,9 +351,9 @@ app.post('/api/verify', async (req, res) => {
       try {
         const graphPath = path.join(dir, 'graph.dot');
         const graphStat = await fs.stat(graphPath);
-        if (graphStat.size > 2_000_000) {
+        if (graphStat.size > LIMITS.graphMb * 1024 * 1024) {
           graph = '';
-          graphError = '状態グラフが大きすぎるため省略しました';
+          graphError = `状態グラフが大きすぎるため省略しました（上限 ${LIMITS.graphMb}MB）`;
         } else {
           graph = await fs.readFile(graphPath, 'utf8');
         }
@@ -373,6 +378,7 @@ app.post('/api/verify', async (req, res) => {
       exhaustive: outcomeInfo?.exhaustive,
       conclusive: outcomeInfo?.conclusive,
       trace: summary.trace,
+      traceSummary: summary.traceSummary,
       traceData,
       graph,
       graphError,

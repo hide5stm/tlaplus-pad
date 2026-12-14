@@ -17,7 +17,8 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | エディタ | コメント切替（`Ctrl-/`）、コード折りたたみ、検索、複数ファイルごとの undo 履歴 |
 | PlusCal 変換 | C-syntax を TLA+ に一括変換し、「生成 TLA+」タブに表示 |
 | **トレースエクスプローラ** | 反例の状態を前後移動、変数差分の強調と「変更のみ」フィルタ、状態遷移一覧、アクションから PlusCal ラベル／生成 TLA+ の該当行へジャンプ、生データ表示、JSON エクスポート |
-| **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize |
+| **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize、ディスク上限 |
+| **大規模モデル** | 実行プリセット（標準 / 大規模 BFS / Simulation / DFS）、heap・timeout・disk 上限、トレース要約、サイジングガイド |
 | **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
 | **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
 | **モデル設定 GUI** | `.cfg` をフォームで編集（SPECIFICATION / INIT / NEXT、定数、不変条件、プロパティ、SYMMETRY、CHECK_DEADLOCK など）。テキスト編集へ切替可能 |
@@ -35,12 +36,14 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docker/app.Dockerfile   # Pad 本体（Node API + ビルド済みフロント）
 ├── docker-compose.yml      # Pad + socket-proxy + TLC サンドボックスの構成
 ├── docs/rootless-docker.md # rootless Docker の手順
+├── docs/large-models.md    # 大規模モデルのサイジングと資源管理
 ├── scripts/
 │   ├── fetch-tla2tools.sh  # 公式 JAR の取得 + SHA-256 検証
 │   └── docker-up.sh        # セットアップ + compose 起動
 ├── tools/                  # JAR は Git 管理外（fetch スクリプトで取得）
 ├── bin/tla                 # CLI ラッパー（Docker 経由）
 ├── specs/                  # サンプル仕様
+├── benchmarks/             # 大規模モデルのベンチマーク（8M 状態）
 ├── packages/
 │   └── emacs-codemirror/   # 再利用可能な Emacs キーバインド（CodeMirror 6）
 ├── server/
@@ -244,7 +247,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.7` を常時表示
+- ヘッダーのタイトル横に `v0.2.8` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、Docker イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
@@ -284,12 +287,30 @@ cp specs/Counter.tla /tmp/Counter.tla
 
 ```bash
 npm run test:e2e       # アプリ全体（要 Docker イメージ）
-npm run test:unit      # サーバーパーサ + Emacs パッケージ
+npm run test:unit      # サーバー / run bundle / Emacs パッケージ
 npm run test:server    # line-map / parse / tlc-options のユニットテスト
+npm run test:web       # run bundle（ハッシュ・比較・インポート）のテスト
 npm run test:package   # kill ring のユニットテスト
 ```
 
-Docker イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・定義ジャンプ・参照・アウトライン・トレース探索・cfg フォーム・TLC オプション・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+Docker イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・定義ジャンプ・参照・アウトライン・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+
+## 大規模モデル
+
+BFS の到達状態数が大きい場合は「⚙ オプション → プリセット」で
+**大規模 BFS（8M 規模）** を選んでください。
+
+- 8 workers / heap 4096MB / timeout 1800s / disk 4096MB
+- 状態グラフ生成は無効（巨大な DOT の描画を避けるため）
+- ディスク使用量は 1 実行ごとに監視し、上限超過時は TLC を停止
+
+リポジトリの `benchmarks/Large8M.tla` は 7,997,584 状態です。手元の
+Ryzen 5 5600G / 78GiB RAM では 8 workers・heap 1〜2GB で約 11〜12 秒、
+heap 8GB で約 6 秒、ピークメモリ約 1.8GiB でした（状態の小さいモデル）。
+Pad の API（heap 4GB / timeout 1800s / disk 4GB）経由でも約 8.9 秒で完了しています。
+
+ホストのサイジング、上限環境変数、専用ボリューム、トレース要約の詳細は
+[`docs/large-models.md`](docs/large-models.md) を参照してください。
 
 ## 注意事項
 

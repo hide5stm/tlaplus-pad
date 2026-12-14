@@ -61,9 +61,21 @@
 - [x] スナップショットハッシュと比較ロジックのユニットテスト
 - [x] バージョン 0.2.7 / タグ / Release
 
+## v0.2.8（対応済み）
+
+- [x] 大規模実行プリセット（標準 / 大規模 BFS / Simulation / DFS）
+- [x] heap 8192MB・timeout 3600s まで設定可能
+- [x] 1 実行ごとのディスク上限（既定 1024MB、最大 4096MB）と超過停止
+- [x] ディスク上限を UI / API / run bundle / 比較表示に追加
+- [x] 大きな反例トレースを先頭・末尾に要約し、省略数を表示
+- [x] 生トレースにも状態数上限を適用し、要約時の偽の遷移を防止
+- [x] `trace.json` / DOT / TLC 出力サイズ上限を環境変数で管理
+- [x] `docs/large-models.md` にサイジング・専用ボリューム・上限のガイド
+- [x] 8M 状態ベンチマーク（7,997,584 states）を追加し、Pad 経由で実測
+- [x] バージョン 0.2.8 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
-- [#16 Large TLA+ specifications and resource governance](https://github.com/hide5stm/tlaplus-pad/issues/16)
 - [#18 Editor UX: scoped navigation, formatting, command palette](https://github.com/hide5stm/tlaplus-pad/issues/18)
 - [#19 Rootless Docker CI coverage](https://github.com/hide5stm/tlaplus-pad/issues/19)
 - [#20 Use an immutable source for TLA+ Tools](https://github.com/hide5stm/tlaplus-pad/issues/20)

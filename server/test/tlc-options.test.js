@@ -1,14 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTlcArgs, extractCoverage, normalizeOptions } from '../tlc-options.mjs';
+import { LIMITS } from '../limits.mjs';
 
 test('normalizeOptions applies defaults and clamps', () => {
   const options = normalizeOptions({ workers: 99, timeoutSec: 1, memoryMb: 10_000 });
   assert.equal(options.workers, 8);
   assert.equal(options.timeoutSec, 5);
-  assert.equal(options.memoryMb, 4096);
+  assert.equal(options.memoryMb, LIMITS.maxMemoryMb);
+  assert.equal(options.diskMb, LIMITS.defaultDiskMb);
   assert.equal(options.mode, 'bfs');
   assert.equal(options.checkDeadlock, true);
+});
+
+test('normalizeOptions clamps large-run resources', () => {
+  const options = normalizeOptions({ timeoutSec: 999_999, memoryMb: 999_999, diskMb: 999_999 });
+  assert.equal(options.timeoutSec, LIMITS.maxTimeoutSec);
+  assert.equal(options.memoryMb, LIMITS.maxMemoryMb);
+  assert.equal(options.diskMb, LIMITS.maxDiskMb);
 });
 
 test('buildTlcArgs BFS includes trace dump and graph', () => {

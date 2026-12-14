@@ -31,7 +31,7 @@ services:
     build:
       context: .
       dockerfile: docker/app.Dockerfile
-    image: tlaplus-pad-app:0.2.7
+    image: tlaplus-pad-app:0.2.8
     container_name: tlaplus-pad
     user: "${PAD_UID:-1000}:${PAD_GID:-1000}"
     ports:
@@ -46,7 +46,11 @@ services:
       TLA_HOST_RUNTIME_DIR: ${PAD_HOST_RUNTIME_DIR}
       TLA_HOST_JAR: ${PAD_HOST_JAR}
       TLA_IMAGE: ${TLA_IMAGE:-tlaplus-pad-jre:17}
-      TLC_MAX_DISK_MB: ${TLC_MAX_DISK_MB:-512}
+      TLC_MAX_DISK_MB: ${TLC_MAX_DISK_MB:-4096}
+      TLC_DEFAULT_DISK_MB: ${TLC_DEFAULT_DISK_MB:-1024}
+      TLC_MAX_MEMORY_MB: ${TLC_MAX_MEMORY_MB:-8192}
+      TLC_MAX_TIMEOUT_SEC: ${TLC_MAX_TIMEOUT_SEC:-3600}
+      TLC_MAX_TRACE_STATES: ${TLC_MAX_TRACE_STATES:-5000}
       PAD_ALLOWED_HOSTS: ${PAD_ALLOWED_HOSTS:-127.0.0.1,localhost}
       DOCKER_HOST: tcp://socket-proxy:2375
     depends_on:
