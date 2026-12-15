@@ -102,6 +102,7 @@ const OUTCOME_LABELS = {
   success: '全状態探索完了',
   'success-simulation': 'Simulation（サンプリング）',
   'success-bounded': 'DFS（深さ制限）',
+  'apalache-bounded': 'Apalache（有界・長さ上限）',
   'invariant-violation': '不変条件違反',
   'property-violation': '時相プロパティ違反',
   deadlock: 'デッドロック',

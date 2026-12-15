@@ -10,6 +10,8 @@ test('normalizeOptions applies defaults and clamps', () => {
   assert.equal(options.memoryMb, LIMITS.maxMemoryMb);
   assert.equal(options.diskMb, LIMITS.defaultDiskMb);
   assert.equal(options.mode, 'bfs');
+  assert.equal(options.backend, 'tlc');
+  assert.equal(options.apalacheLength, 10);
   assert.equal(options.checkDeadlock, true);
 });
 
@@ -18,6 +20,13 @@ test('normalizeOptions clamps large-run resources', () => {
   assert.equal(options.timeoutSec, LIMITS.maxTimeoutSec);
   assert.equal(options.memoryMb, LIMITS.maxMemoryMb);
   assert.equal(options.diskMb, LIMITS.maxDiskMb);
+});
+
+test('normalizeOptions accepts the Apalache backend and length', () => {
+  const options = normalizeOptions({ backend: 'apalache', apalacheLength: 9999 });
+  assert.equal(options.backend, 'apalache');
+  assert.equal(options.apalacheLength, 1000);
+  assert.equal(normalizeOptions({ backend: 'unknown' }).backend, 'tlc');
 });
 
 test('buildTlcArgs BFS includes trace dump and graph', () => {

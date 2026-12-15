@@ -32,6 +32,7 @@ jobs:
       - run: npm ci
       - run: npm run tools:fetch
       - run: docker build -t tlaplus-pad-jre:17 docker
+      - run: npm run apalache:pull
       - run: nohup npm run dev > /tmp/pad-dev.log 2>&1 &
       - run: |
           for i in $(seq 1 60); do

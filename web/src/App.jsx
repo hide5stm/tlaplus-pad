@@ -100,6 +100,7 @@ function loadWorkspace() {
 function defaultPrefs() {
   return {
     sample: 'counter', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024,
+    backend: 'tlc', apalacheLength: 10,
     mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
     coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
     continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
@@ -127,6 +128,64 @@ function templateFor(name) {
     return `---- MODULE ${mod} ----\nEXTENDS Integers\n\n\n====\n`;
   }
   return 'SPECIFICATION Spec\n\n';
+}
+
+const BATCH_PROFILES = [
+  { id: 'current', label: '現在の設定' },
+  { id: 'simulation', label: 'Simulation 10,000' },
+  { id: 'large-bfs', label: '大規模 BFS' },
+  { id: 'apalache', label: 'Apalache 10' },
+];
+
+function batchProfileLabel(id) {
+  return BATCH_PROFILES.find((p) => p.id === id)?.label || id;
+}
+
+function batchOptionsFor(profile, base) {
+  if (profile === 'simulation') {
+    return {
+      ...base, backend: 'tlc', mode: 'simulate', depth: 100, simulations: 10000,
+      timeoutSec: Math.max(base.timeoutSec, 300), memoryMb: Math.max(base.memoryMb, 2048),
+    };
+  }
+  if (profile === 'large-bfs') {
+    return {
+      ...base, backend: 'tlc', mode: 'bfs', workers: 8,
+      timeoutSec: Math.max(base.timeoutSec, 1800), memoryMb: Math.max(base.memoryMb, 4096),
+      diskMb: Math.max(base.diskMb, 4096), dumpGraph: false, continueOnViolation: false,
+    };
+  }
+  if (profile === 'apalache') {
+    return {
+      ...base, backend: 'apalache', apalacheLength: base.apalacheLength || 10,
+      timeoutSec: Math.max(base.timeoutSec, 600), memoryMb: Math.max(base.memoryMb, 4096),
+      diskMb: Math.max(base.diskMb, 2048),
+    };
+  }
+  return { ...base };
+}
+
+function buildDefaultBatchJobs(files, currentMainId) {
+  const tlas = files.filter((f) => f.name.endsWith('.tla'));
+  const cfgs = files.filter((f) => f.name.endsWith('.cfg'));
+  const currentMain = tlas.find((f) => f.id === currentMainId) || tlas[0];
+  return cfgs.map((cfg, i) => {
+    const base = cfg.name.replace(/\.cfg$/i, '');
+    const match = tlas.find((f) => {
+      const modBase = f.name.replace(/\.tla$/i, '');
+      return base === modBase || base.startsWith(modBase) || modBase.startsWith(base) || moduleNameOf(f.content) === base;
+    });
+    const target = match || currentMain;
+    return {
+      id: `batch-job-${i}-${cfg.id}`,
+      cfgId: cfg.id,
+      cfgName: cfg.name,
+      mainId: target?.id || null,
+      mainName: target?.name || '',
+      profile: 'current',
+      enabled: true,
+    };
+  });
 }
 
 const initialWorkspace = loadWorkspace();
@@ -169,6 +228,8 @@ export default function App() {
 
   const [traceIndex, setTraceIndex] = useState(null);
   const [showOptions, setShowOptions] = useState(false);
+  const [backend, setBackend] = useState(initialPrefs.backend || 'tlc');
+  const [apalacheLength, setApalacheLength] = useState(initialPrefs.apalacheLength || 10);
   const [mode, setMode] = useState(initialPrefs.mode);
   const [depth, setDepth] = useState(initialPrefs.depth);
   const [simulations, setSimulations] = useState(initialPrefs.simulations);
@@ -189,6 +250,10 @@ export default function App() {
   const [showAbout, setShowAbout] = useState(false);
   const [showCommands, setShowCommands] = useState(false);
   const [showKeybindings, setShowKeybindings] = useState(false);
+  const [showBatch, setShowBatch] = useState(false);
+  const [batchJobs, setBatchJobs] = useState([]);
+  const [batchResults, setBatchResults] = useState({});
+  const [batchRunning, setBatchRunning] = useState(false);
   const [outlineQuery, setOutlineQuery] = useState('');
   const [outlineScope, setOutlineScope] = useState('file');
   const [healthInfo, setHealthInfo] = useState(null);
@@ -212,6 +277,7 @@ export default function App() {
   const renameRef = useRef(null);
   const pendingJumpRef = useRef(null);
   const pendingTranslatedJumpRef = useRef(null);
+  const batchCancelRef = useRef(null);
   const importSelectRef = useRef(null);
   const abortRef = useRef(null);
   const logRef = useRef(null);
@@ -259,7 +325,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.3.0';
+  const studioVersion = versions?.studio || '0.4.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -284,11 +350,11 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem(LS_PREFS, JSON.stringify({
-      sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
+      sample, workers, timeoutSec, memoryMb, diskMb, backend, apalacheLength, mode, depth, simulations, dfidDepth, seed,
       coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
       keybindings,
     }));
-  }, [sample, workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
+  }, [sample, workers, timeoutSec, memoryMb, diskMb, backend, apalacheLength, mode, depth, simulations, dfidDepth, seed,
     coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode, keybindings]);
 
   const refreshHistory = useCallback(async () => {
@@ -846,6 +912,8 @@ export default function App() {
             rootless: healthInfo?.docker?.rootless,
             cgroup: healthInfo?.docker?.cgroup,
             sbom: healthInfo?.versions?.sbom,
+            apalacheVersion: healthInfo?.apalache?.version,
+            apalacheImageId: healthInfo?.apalache?.id,
           },
           log: runLogRef.current.slice(-500),
         };
@@ -862,6 +930,7 @@ export default function App() {
   }, [running, applyServerDiagnostics, refreshHistory, healthInfo]);
 
   const runOptions = () => ({
+    backend, apalacheLength,
     workers, timeoutSec, memoryMb, diskMb, mode, depth, simulations, dfidDepth, seed,
     coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph,
   });
@@ -870,6 +939,7 @@ export default function App() {
     if (!key) return;
     setDumpGraph(false);
     if (key === 'standard') {
+      setBackend('tlc');
       setWorkers(2);
       setTimeoutSec(60);
       setMemoryMb(1024);
@@ -881,6 +951,7 @@ export default function App() {
       setMaxSetSize(0);
       setStatus({ kind: 'idle', message: 'プリセット適用: 標準' });
     } else if (key === 'large-bfs') {
+      setBackend('tlc');
       setWorkers(8);
       setTimeoutSec(1800);
       setMemoryMb(4096);
@@ -890,6 +961,7 @@ export default function App() {
       setContinueOnViolation(false);
       setStatus({ kind: 'idle', message: 'プリセット適用: 大規模 BFS（8M 規模の目安）' });
     } else if (key === 'simulation') {
+      setBackend('tlc');
       setWorkers(8);
       setTimeoutSec(600);
       setMemoryMb(2048);
@@ -899,6 +971,7 @@ export default function App() {
       setSimulations(10000);
       setStatus({ kind: 'idle', message: 'プリセット適用: Simulation 10,000 traces' });
     } else if (key === 'deep-dfs') {
+      setBackend('tlc');
       setWorkers(4);
       setTimeoutSec(600);
       setMemoryMb(2048);
@@ -906,6 +979,14 @@ export default function App() {
       setMode('dfs');
       setDfidDepth(50);
       setStatus({ kind: 'idle', message: 'プリセット適用: DFS 深さ 50' });
+    } else if (key === 'apalache') {
+      setBackend('apalache');
+      setApalacheLength(10);
+      setWorkers(4);
+      setTimeoutSec(600);
+      setMemoryMb(4096);
+      setDiskMb(2048);
+      setStatus({ kind: 'idle', message: 'プリセット適用: Apalache（長さ 10）' });
     }
   };
 
@@ -923,7 +1004,7 @@ export default function App() {
       runOptions(),
       { label: mainFile.name },
     );
-  }, [running, mainFile, cfgFile, startRun, workers, timeoutSec, memoryMb, diskMb, mode, depth,
+  }, [running, mainFile, cfgFile, startRun, backend, apalacheLength, workers, timeoutSec, memoryMb, diskMb, mode, depth,
     simulations, dfidDepth, seed, coverageMin, maxSetSize, checkDeadlock,
     continueOnViolation, diffTrace, dumpGraph]);
 
@@ -932,6 +1013,140 @@ export default function App() {
     setRunning(false);
     setBusy(null);
     setStatus({ kind: 'idle', message: '実行を停止しました' });
+  };
+
+  const openBatch = () => {
+    setBatchJobs(buildDefaultBatchJobs(filesRef.current, mainIdRef.current));
+    setBatchResults({});
+    setShowBatch(true);
+  };
+
+  const cancelBatch = () => {
+    batchCancelRef.current?.();
+  };
+
+  const executeBatchJob = (job, snapshot, cfgFile, mainFile, opts, batchId) => new Promise((resolve) => {
+    const logEntries = [];
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      batchCancelRef.current = null;
+      resolve(value);
+    };
+    const label = `${job.cfgName} → ${mainFile.name}${job.profile === 'current' ? '' : ` [${batchProfileLabel(job.profile)}]`}`;
+    const cancel = verify({
+      files: snapshot.map((f) => ({ name: f.name, content: f.content })),
+      main: mainFile.name,
+      cfg: cfgFile.content,
+      options: opts,
+    }, (ev) => {
+      if (ev.type === 'log') {
+        logEntries.push(ev);
+        if (logEntries.length > 900) logEntries.shift();
+        return;
+      }
+      if (ev.type === 'aborted') {
+        finish({ aborted: true });
+        return;
+      }
+      if (ev.type !== 'result') return;
+      const run = {
+        id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        at: Date.now(),
+        label,
+        mainName: mainFile.name,
+        cfgName: job.cfgName,
+        files: snapshot.map((f) => ({ name: f.name, content: f.content })),
+        cfg: cfgFile.content,
+        options: opts,
+        snapshotHash: computeSnapshotHash({
+          files: snapshot,
+          mainName: mainFile.name,
+          cfgName: job.cfgName,
+          cfg: cfgFile.content,
+          options: opts,
+        }),
+        result: ev,
+        environment: {
+          padVersion: healthInfo?.versions?.studio,
+          engine: healthInfo?.docker?.engine,
+          engineVersion: healthInfo?.docker?.engineVersion,
+          tlaTools: healthInfo?.versions?.tlaTools,
+          jarHash: healthInfo?.versions?.tlaTools?.sha256,
+          tlc: healthInfo?.versions?.tlc,
+          dockerImage: healthInfo?.docker?.image,
+          dockerImageId: healthInfo?.docker?.id,
+          rootless: healthInfo?.docker?.rootless,
+          cgroup: healthInfo?.docker?.cgroup,
+          sbom: healthInfo?.versions?.sbom,
+          apalacheVersion: healthInfo?.apalache?.version,
+          apalacheImageId: healthInfo?.apalache?.id,
+        },
+        log: logEntries.slice(-500),
+        batch: { id: batchId, profile: job.profile },
+      };
+      saveRun(run)
+        .then(() => finish({ result: ev, run }))
+        .catch(() => finish({ result: ev, run }));
+    });
+    batchCancelRef.current = () => {
+      cancel();
+      finish({ aborted: true });
+    };
+  });
+
+  const runBatch = async () => {
+    if (batchRunning) return;
+    const enabled = batchJobs.filter((j) => j.enabled);
+    if (enabled.length === 0) {
+      setAlert('バッチ実行するジョブを選択してください');
+      return;
+    }
+    const snapshot = filesRef.current.map((f) => ({ id: f.id, name: f.name, content: f.content }));
+    const baseOptions = runOptions();
+    const batchId = `batch-${Date.now().toString(36)}`;
+    setBatchRunning(true);
+    setBatchResults(Object.fromEntries(enabled.map((job) => [job.id, { status: 'pending' }])));
+    let aborted = false;
+    for (let i = 0; i < enabled.length; i++) {
+      const job = enabled[i];
+      if (aborted) {
+        setBatchResults((prev) => ({ ...prev, [job.id]: { status: 'skipped' } }));
+        continue;
+      }
+      setBatchResults((prev) => ({ ...prev, [job.id]: { status: 'running' } }));
+      setStatus({ kind: 'run', message: `バッチ実行中 (${i + 1}/${enabled.length}): ${job.cfgName}` });
+      const cfgFile = snapshot.find((f) => f.id === job.cfgId);
+      const mainFileEntry = snapshot.find((f) => f.id === job.mainId);
+      if (!cfgFile || !mainFileEntry) {
+        const message = !cfgFile ? '設定ファイルが見つかりません' : '検証対象モジュールが見つかりません';
+        setBatchResults((prev) => ({ ...prev, [job.id]: { status: 'error', result: { ok: false, error: message } } }));
+        continue;
+      }
+      const opts = batchOptionsFor(job.profile, baseOptions);
+      const outcome = await executeBatchJob(job, snapshot, cfgFile, mainFileEntry, opts, batchId);
+      if (outcome.aborted) {
+        setBatchResults((prev) => ({ ...prev, [job.id]: { status: 'aborted' } }));
+        aborted = true;
+        continue;
+      }
+      setBatchResults((prev) => ({
+        ...prev,
+        [job.id]: {
+          status: outcome.result.ok ? 'ok' : 'error',
+          result: outcome.result,
+          run: outcome.run,
+          options: opts,
+        },
+      }));
+    }
+    setBatchRunning(false);
+    await refreshHistory();
+    setStatus({
+      kind: aborted ? 'idle' : 'ok',
+      message: aborted ? 'バッチ実行を中止しました' : `バッチ実行が完了しました（${enabled.length} 件）`,
+    });
   };
 
   const restoreWorkspaceFromRun = useCallback((run) => {
@@ -947,6 +1162,8 @@ export default function App() {
     if (o.timeoutSec != null) setTimeoutSec(o.timeoutSec);
     if (o.memoryMb != null) setMemoryMb(o.memoryMb);
     if (o.diskMb != null) setDiskMb(o.diskMb);
+    if (o.backend) setBackend(o.backend);
+    if (o.apalacheLength != null) setApalacheLength(o.apalacheLength);
     if (o.mode) setMode(o.mode);
     if (o.depth != null) setDepth(o.depth);
     if (o.simulations != null) setSimulations(o.simulations);
@@ -1145,7 +1362,7 @@ export default function App() {
         e.preventDefault();
         e.stopPropagation();
         formatView(view);
-        setStatus({ kind: 'idle', message: '整形しました（末尾空白・空行）' });
+        setStatus({ kind: 'idle', message: '整形しました' });
       } else if (matchesKey(e, keybindings.search)) {
         e.preventDefault();
         e.stopPropagation();
@@ -1492,9 +1709,10 @@ export default function App() {
 
   const paletteCommands = [
     { id: 'run', group: '実行', label: '検証実行', hint: 'Ctrl+Enter', run: onRun, disabled: running },
+    { id: 'batch', group: '実行', label: 'バッチ検証を開く', run: openBatch, disabled: running || batchRunning },
     { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
     { id: 'lint', group: '実行', label: 'SANY Lint', run: onLint, disabled: !!busy || running },
-    { id: 'format-doc', group: '編集', label: 'ドキュメントを整形（空白・空行）', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました（末尾空白・空行）' }); }) },
+    { id: 'format-doc', group: '編集', label: 'ドキュメントを整形', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました' }); }) },
     { id: 'format-selection', group: '編集', label: '選択範囲を整形', run: () => withActiveEditor((view) => { formatView(view, { selectionOnly: true }); setStatus({ kind: 'idle', message: '選択範囲を整形しました' }); }) },
     { id: 'indent-more', group: '編集', label: 'インデントを増やす', run: () => withActiveEditor((view) => indentMoreView(view)) },
     { id: 'indent-less', group: '編集', label: 'インデントを減らす', run: () => withActiveEditor((view) => indentLessView(view)) },
@@ -1589,7 +1807,7 @@ export default function App() {
         <label className="mini">
           timeout
           <select value={timeoutSec} onChange={(e) => setTimeoutSec(Number(e.target.value))}>
-            {[15, 30, 60, 120, 300, 900, 1800, 3600].map((n) => <option key={n} value={n}>{n}s</option>)}
+            {[15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((n) => <option key={n} value={n}>{n}s</option>)}
           </select>
         </label>
         <label className="mini">
@@ -1598,6 +1816,9 @@ export default function App() {
             {[512, 1024, 2048, 4096, 6144, 8192].map((n) => <option key={n} value={n}>{n}MB</option>)}
           </select>
         </label>
+        <button className="tool" onClick={openBatch} title="複数の設定をまとめて検証">
+          ▦ バッチ
+        </button>
         <button
           className={`tool ${showOptions ? 'on' : ''}`}
           onClick={() => setShowOptions((v) => !v)}
@@ -1615,6 +1836,9 @@ export default function App() {
 
       {showOptions && (
         <OptionsBar
+          backend={backend} setBackend={setBackend}
+          apalacheLength={apalacheLength} setApalacheLength={setApalacheLength}
+          apalacheInfo={healthInfo?.apalache}
           mode={mode} setMode={setMode}
           depth={depth} setDepth={setDepth}
           simulations={simulations} setSimulations={setSimulations}
@@ -1943,6 +2167,21 @@ export default function App() {
         </section>
       </main>
 
+      {showBatch && (
+        <BatchModal
+          files={files}
+          jobs={batchJobs}
+          setJobs={setBatchJobs}
+          results={batchResults}
+          running={batchRunning}
+          baseOptions={runOptions()}
+          onRun={runBatch}
+          onCancel={cancelBatch}
+          onClose={() => { if (!batchRunning) setShowBatch(false); }}
+          onShow={(run) => { setShowBatch(false); showRun(run); }}
+          onHistory={() => { setShowBatch(false); setRightTab('history'); }}
+        />
+      )}
       {showCommands && (
         <CommandPalette commands={paletteCommands} onClose={() => setShowCommands(false)} />
       )}
@@ -2003,6 +2242,7 @@ function ReferencePanel({ data, onJump }) {
 }
 
 function OptionsBar({
+  backend, setBackend, apalacheLength, setApalacheLength, apalacheInfo,
   mode, setMode, depth, setDepth, simulations, setSimulations, dfidDepth, setDfidDepth,
   seed, setSeed, coverageMin, setCoverageMin, maxSetSize, setMaxSetSize,
   diskMb, setDiskMb, limits, onPreset,
@@ -2027,17 +2267,35 @@ function OptionsBar({
           <option value="large-bfs">大規模 BFS（8M 規模）</option>
           <option value="simulation">Simulation 10,000</option>
           <option value="deep-dfs">DFS 深さ 50</option>
+          <option value="apalache">Apalache（有界・長さ 10）</option>
         </select>
       </label>
-      <label>探索モード
+      <label>検証エンジン
+        <select value={backend} onChange={(e) => setBackend(e.target.value)}>
+          <option value="tlc">TLC（明示的状態探索）</option>
+          <option value="apalache">Apalache（有界シンボリック）</option>
+        </select>
+      </label>
+      {backend === 'apalache' && (
+        <>
+          <label>計算長
+            <input type="number" min="1" max="1000" value={apalacheLength} onChange={(e) => setApalacheLength(Number(e.target.value))} />
+          </label>
+          <span className="options-limit-note" title="Apalache は CONSTANT / VARIABLE に @type 注釈が必要です">
+            @type 注釈が必要 · 指定長までの有界検査
+            {apalacheInfo && !apalacheInfo.ok ? ' · イメージ未取得: npm run apalache:pull' : ''}
+          </span>
+        </>
+      )}
+      {backend === 'tlc' && <label>探索モード
         <select value={mode} onChange={(e) => setMode(e.target.value)}>
           <option value="bfs">BFS（全状態探索）</option>
           <option value="simulate">Simulation（ランダム）</option>
           <option value="dfs">DFS（指定深さまで）</option>
         </select>
-      </label>
+      </label>}
 
-      {mode === 'simulate' && (
+      {backend === 'tlc' && mode === 'simulate' && (
         <>
           <label>深さ
             <input type="number" min="1" max="100000" value={depth} onChange={(e) => setDepth(Number(e.target.value))} />
@@ -2051,18 +2309,22 @@ function OptionsBar({
         </>
       )}
 
-      {mode === 'dfs' && (
+      {backend === 'tlc' && mode === 'dfs' && (
         <label>探索深さ
           <input type="number" min="1" max="1000" value={dfidDepth} onChange={(e) => setDfidDepth(Number(e.target.value))} />
         </label>
       )}
 
-      <label>カバレッジ (分)
-        <input type="number" min="0" max="60" value={coverageMin} onChange={(e) => setCoverageMin(Number(e.target.value))} />
-      </label>
-      <label>maxSetSize
-        <input className="narrow" type="number" min="0" value={maxSetSize} onChange={(e) => setMaxSetSize(Number(e.target.value))} />
-      </label>
+      {backend === 'tlc' && (
+        <>
+          <label>カバレッジ (分)
+            <input type="number" min="0" max="60" value={coverageMin} onChange={(e) => setCoverageMin(Number(e.target.value))} />
+          </label>
+          <label>maxSetSize
+            <input className="narrow" type="number" min="0" value={maxSetSize} onChange={(e) => setMaxSetSize(Number(e.target.value))} />
+          </label>
+        </>
+      )}
       <label title={`1 実行あたりの runtime/ 使用量。上限 ${maxDisk}MB、超過時は TLC を停止します`}>
         ディスク上限 (MB)
         <input
@@ -2078,18 +2340,22 @@ function OptionsBar({
         <input type="checkbox" checked={checkDeadlock} onChange={(e) => setCheckDeadlock(e.target.checked)} />
         デッドロック検査
       </label>
-      <label className="check">
-        <input type="checkbox" checked={continueOnViolation} onChange={(e) => setContinueOnViolation(e.target.checked)} />
-        違反後も継続
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={diffTrace} onChange={(e) => setDiffTrace(e.target.checked)} />
-        差分トレース
-      </label>
-      <label className="check" title="BFS 実行時に状態グラフ（DOT）を生成します">
-        <input type="checkbox" checked={dumpGraph} onChange={(e) => setDumpGraph(e.target.checked)} disabled={mode !== 'bfs'} />
-        状態グラフを生成
-      </label>
+      {backend === 'tlc' && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={continueOnViolation} onChange={(e) => setContinueOnViolation(e.target.checked)} />
+            違反後も継続
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={diffTrace} onChange={(e) => setDiffTrace(e.target.checked)} />
+            差分トレース
+          </label>
+          <label className="check" title="BFS 実行時に状態グラフ（DOT）を生成します">
+            <input type="checkbox" checked={dumpGraph} onChange={(e) => setDumpGraph(e.target.checked)} disabled={mode !== 'bfs'} />
+            状態グラフを生成
+          </label>
+        </>
+      )}
       <label className="check" title="Ctrl-n がブラウザに奪われる場合は Alt-n / Alt-p を使用してください">
         <input type="checkbox" checked={emacsMode} onChange={(e) => setEmacsMode(e.target.checked)} />
         Emacs キーバインド
@@ -2757,6 +3023,119 @@ function HistoryPanel({
   );
 }
 
+function BatchModal({ files, jobs, setJobs, results, running, baseOptions, onRun, onCancel, onClose, onShow, onHistory }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !running) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, running]);
+
+  const tlaFiles = files.filter((f) => f.name.endsWith('.tla'));
+  const enabledCount = jobs.filter((j) => j.enabled).length;
+  const statusOf = (job) => results[job.id]?.status || 'pending';
+  const updateJob = (id, patch) => setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
+  const allEnabled = jobs.length > 0 && jobs.every((j) => j.enabled);
+  const toggleAll = () => setJobs((prev) => prev.map((j) => ({ ...j, enabled: !allEnabled })));
+
+  return (
+    <div className="modal-backdrop batch-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !running) onClose(); }}>
+      <div className="batch-modal" role="dialog" aria-modal="true" aria-label="バッチ検証">
+        <div className="about-head">
+          <div>
+            <h2>バッチ検証</h2>
+            <p>複数の設定ファイル・検証対象・オプションプロファイルをまとめて実行します</p>
+          </div>
+          <button className="about-close" onClick={onClose} disabled={running} title="閉じる (Esc)">×</button>
+        </div>
+
+        <div className="batch-toolbar">
+          <label className="check">
+            <input type="checkbox" checked={allEnabled} onChange={toggleAll} disabled={running || jobs.length === 0} />
+            すべて選択
+          </label>
+          <span className="batch-base">
+            基本設定: {baseOptions.backend === 'apalache' ? 'Apalache' : 'TLC'} · heap {baseOptions.memoryMb}MB · timeout {baseOptions.timeoutSec}s
+          </span>
+          <div className="spacer" />
+          <button className="tool" onClick={onHistory} disabled={running}>履歴を開く</button>
+        </div>
+
+        {jobs.length === 0 ? (
+          <div className="empty-state compact">
+            <p>設定ファイル（.cfg）がありません</p>
+            <small>モデルタブで設定ファイルを作成するとバッチ対象に表示されます。</small>
+          </div>
+        ) : (
+          <div className="batch-table">
+            <div className="batch-row batch-row-head">
+              <span />
+              <span>設定ファイル</span>
+              <span>検証対象</span>
+              <span>オプション</span>
+              <span>結果</span>
+              <span />
+            </div>
+            {jobs.map((job) => {
+              const state = results[job.id];
+              const status = statusOf(job);
+              const result = state?.result;
+              const summary = status === 'ok'
+                ? `✓ ${result?.outcome?.label || '成功'}`
+                : status === 'error'
+                  ? `✕ ${result?.error || result?.outcome?.label || '失敗'}`
+                  : status === 'running' ? '実行中…'
+                    : status === 'skipped' ? 'スキップ'
+                      : status === 'aborted' ? '中止' : '待機';
+              return (
+                <div key={job.id} className={`batch-row ${!job.enabled ? 'disabled' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={job.enabled}
+                    disabled={running}
+                    onChange={(e) => updateJob(job.id, { enabled: e.target.checked })}
+                  />
+                  <span className="batch-cfg" title={job.cfgName}>{job.cfgName}</span>
+                  <select
+                    value={job.mainId || ''}
+                    disabled={running}
+                    onChange={(e) => {
+                      const target = tlaFiles.find((f) => f.id === e.target.value);
+                      updateJob(job.id, { mainId: target?.id || null, mainName: target?.name || '' });
+                    }}
+                  >
+                    {tlaFiles.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                  <select
+                    value={job.profile}
+                    disabled={running}
+                    onChange={(e) => updateJob(job.id, { profile: e.target.value })}
+                  >
+                    {BATCH_PROFILES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                  <span className={`batch-status ${status}`} title={summary}>{summary}</span>
+                  <span className="batch-actions">
+                    {state?.run && <button className="tool" onClick={() => onShow(state.run)} disabled={running}>結果</button>}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="batch-foot">
+          <span>対象 {enabledCount} / {jobs.length} 件</span>
+          <div className="spacer" />
+          {running && <button className="danger" onClick={onCancel}>停止</button>}
+          <button className="primary" onClick={onRun} disabled={running || jobs.length === 0 || enabledCount === 0}>
+            {running ? '実行中…' : 'バッチ実行'}
+          </button>
+          <button className="tool" onClick={onClose} disabled={running}>閉じる</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CommandPalette({ commands, onClose }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -2882,7 +3261,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.3.0';
+  const studio = v?.studio || '0.4.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2892,6 +3271,7 @@ function AboutModal({ info, health, onClose }) {
     ['TLA+ git revision', tlaTools?.git || '—'],
     ['TLA+ jar SHA-256', tlaTools?.sha256 || '—'],
     ['Container engine', docker?.ok ? `${engineLabel}${docker.engineVersion ? ` ${docker.engineVersion}` : ''}` : '—'],
+    ['Apalache', info?.apalache ? `${info.apalache.version}${info.apalache.ok ? ` (${info.apalache.id})` : '（未取得）'}` : '—'],
     [`${engineLabel} image`, docker?.image || '—'],
     [`${engineLabel} image ID`, docker?.id || '—'],
     ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
@@ -2969,6 +3349,11 @@ function AboutModal({ info, health, onClose }) {
 function inferOutcome(result) {
   if (result.outcome) return result.outcome;
   const mode = result.options?.mode || 'bfs';
+  if (result.options?.backend === 'apalache') {
+    return result.ok
+      ? { kind: 'apalache-bounded', label: 'Apalache（有界・長さ上限）', exhaustive: false, conclusive: false }
+      : { kind: 'error', label: 'Apalache エラー', exhaustive: false, conclusive: false };
+  }
   if (result.ok) {
     if (mode === 'simulate') return { kind: 'success-simulation', label: 'Simulation（サンプリング）', exhaustive: false };
     if (mode === 'dfs') return { kind: 'success-bounded', label: 'DFS（深さ制限）', exhaustive: false };
@@ -2980,7 +3365,7 @@ function inferOutcome(result) {
 function ResultCard({ result, running, status, onJump }) {  if (!result) {
     return (
       <div className="result-card idle">
-        <div className="rc-title">{running ? 'TLC を実行しています…' : '準備完了'}</div>
+        <div className="rc-title">{running ? '検証を実行しています…' : '準備完了'}</div>
         <p>
           {running
             ? status.message
@@ -2991,7 +3376,7 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
             <li><b>補完</b> — 編集中に候補表示 / Ctrl+Space</li>
             <li><b>Lint</b> — 構文は自動、SANY はボタンで実行</li>
             <li><b>ナビゲーション</b> — F12 定義 / Shift+F12 参照</li>
-            <li><b>検証</b> — TLC の統計と反例トレースを表示</li>
+            <li><b>検証</b> — TLC / Apalache の結果と反例トレースを表示</li>
           </ul>
         )}
       </div>
@@ -3003,13 +3388,16 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
   const title = result.ok
     ? (info.exhaustive ? '✓ 検証成功（全状態探索）' : `✓ エラーなし（${info.label}）`)
     : `✕ ${info.label}`;
+  const isApalache = result.backend === 'apalache' || result.options?.backend === 'apalache';
   const note = !result.ok
     ? (info.conclusive ? '反例が見つかりました。' : '検証は完了していません。')
     : (info.kind === 'success-simulation'
       ? 'Simulation のサンプリング結果です。全状態を網羅した証明ではありません。'
       : info.kind === 'success-bounded'
         ? '指定した深さまでの DFS です。より深い反例を見逃す可能性があります。'
-        : null);
+        : info.kind === 'apalache-bounded'
+          ? `Apalache の有界検査です。計算長 ${result.options?.apalacheLength ?? '—'} までの範囲でエラーなし（無制限の証明ではありません）。`
+          : null);
   return (
     <div className={`result-card ${result.ok ? 'ok' : 'error'}`}>
       <div className="rc-title">
@@ -3021,25 +3409,38 @@ function ResultCard({ result, running, status, onJump }) {  if (!result) {
       {result.stage && <div className="rc-stage">stage: {result.stage}</div>}
       {result.options && (
         <div className="rc-options">
-          <span className={`mode-badge ${result.options.mode}`}>
-            {result.options.mode === 'simulate' ? 'Simulation' : result.options.mode === 'dfs' ? 'DFS' : 'BFS'}
+          <span className={`mode-badge ${isApalache ? 'apalache' : result.options.mode}`}>
+            {isApalache
+              ? `Apalache length ${result.options.apalacheLength ?? '—'}`
+              : result.options.mode === 'simulate' ? 'Simulation' : result.options.mode === 'dfs' ? 'DFS' : 'BFS'}
           </span>
           <span>workers {result.options.workers}</span>
           {result.options.diskMb != null && <span>disk {result.options.diskMb}MB</span>}
-          {result.options.mode === 'simulate' && (
+          {!isApalache && result.options.mode === 'simulate' && (
             <span>depth {result.options.depth} · {result.options.simulations} traces</span>
           )}
-          {result.options.mode === 'dfs' && <span>dfid {result.options.dfidDepth}</span>}
+          {!isApalache && result.options.mode === 'dfs' && <span>dfid {result.options.dfidDepth}</span>}
           <span>{result.options.checkDeadlock ? 'deadlock check' : 'no deadlock check'}</span>
           {result.options.coverageMin > 0 && <span>coverage {result.options.coverageMin}m</span>}
           {result.options.dumpGraph && <span>graph</span>}
         </div>
       )}
       <div className="stats">
-        <Stat label="生成状態" value={stats.generated} />
-        <Stat label="到達状態" value={stats.distinct} />
-        <Stat label="探索深さ" value={stats.depth} />
-        <Stat label="時間" value={stats.seconds != null ? `${stats.seconds}s` : undefined} />
+        {isApalache ? (
+          <>
+            <Stat label="計算長" value={result.options?.apalacheLength} />
+            <Stat label="時間" value={stats.seconds != null ? `${stats.seconds}s` : undefined} />
+            <Stat label="探索" value="有界" />
+            <Stat label="エンジン" value="Apalache" />
+          </>
+        ) : (
+          <>
+            <Stat label="生成状態" value={stats.generated} />
+            <Stat label="到達状態" value={stats.distinct} />
+            <Stat label="探索深さ" value={stats.depth} />
+            <Stat label="時間" value={stats.seconds != null ? `${stats.seconds}s` : undefined} />
+          </>
+        )}
       </div>
       {result.coverage && (
         <details className="coverage">

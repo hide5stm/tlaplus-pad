@@ -23,6 +23,16 @@ does not bundle the TLA+ Tools jar in Git. It is downloaded by
 TLA+ Pad is an independent project and is not affiliated with or endorsed by
 the TLA+ Foundation or the official TLA+ Tools project.
 
+## Apalache (optional container image)
+
+- Component: Apalache v0.63.0
+- License: Apache License 2.0 (`licenses/Apache-2.0.txt`)
+- Source: https://github.com/apalache-mc/apalache
+- Container image: `ghcr.io/apalache-mc/apalache@sha256:b8515bd9200e0824e7cbe55bd0137ec70a4be3a59e3749a5584afa761ffb548b`
+- Use: optional symbolic model-checking backend, pulled from the official registry
+  with digest pinning; not bundled in this repository
+- Note: the image includes a JDK, Z3 and other dependencies under their respective licenses.
+
 ## Graphviz (via @viz-js/viz)
 
 - Component: Graphviz 16.1.3 (WebAssembly build distributed by @viz-js/viz 3.32.0)
@@ -60,6 +70,7 @@ not modified. Build output (`web/dist`) is not committed to this repository.
 |---|---|
 | `eclipse-temurin:17-jre-alpine` | Eclipse Temurin binaries (GPLv2 with Classpath Exception), Alpine Linux |
 | `node:22-alpine` | Node.js (MIT) and Alpine Linux |
+| `apalache-mc/apalache` (optional) | Apalache (Apache-2.0), JDK and Z3 dependencies |
 
 The images are pulled from their official registries when building/running.
 

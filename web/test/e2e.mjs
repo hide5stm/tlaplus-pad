@@ -107,7 +107,11 @@ await page.waitForTimeout(400);
 
 // --- 2. server lint (SANY) -------------------------------------------------
 await page.getByRole('button', { name: /Lint/ }).click();
-await page.waitForTimeout(3000);
+await page.waitForFunction(
+  () => !/SANY で解析中/.test(document.querySelector('.run-status')?.textContent || ''),
+  null,
+  { timeout: 30000 },
+);
 const diagTabActive = await page.locator('.tab.active', { hasText: '診断' }).count();
 check('Lint 後に診断タブが開く', diagTabActive > 0);
 const lintStatus = await page.locator('.run-status').innerText();
@@ -657,6 +661,87 @@ await page.getByRole('button', { name: 'キーバインド設定…' }).click();
 await page.locator('.keybinding-row', { hasText: 'コマンドパレット' }).locator('select').selectOption('Ctrl-Shift-P');
 await page.locator('.keybinding-actions .primary').click();
 await page.getByRole('button', { name: '閉じる', exact: true }).click();
+
+// --- 8c. Apalache backend ------------------------------------------------
+if (healthState.apalache?.ok) {
+  const apalacheTla = `---- MODULE ApalacheSpec ----\nEXTENDS Integers\n\nCONSTANT\n  \\* @type: Int;\n  Max\n\nVARIABLE\n  \\* @type: Int;\n  x\n\nInit == x = 0\nNext == x' = x + 1\nInv == x <= Max\n====\n`;
+  const apalacheBugCfg = 'INIT Init\nNEXT Next\nINVARIANT Inv\nCONSTANT Max = 2\n';
+  const apalacheOkCfg = 'INIT Init\nNEXT Next\nINVARIANT Inv\nCONSTANT Max = 100\n';
+  await page.locator('input[type=file]').first().setInputFiles([
+    { name: 'ApalacheSpec.tla', mimeType: 'text/plain', buffer: Buffer.from(apalacheTla) },
+    { name: 'ApalacheBug.cfg', mimeType: 'text/plain', buffer: Buffer.from(apalacheBugCfg) },
+    { name: 'ApalacheOk.cfg', mimeType: 'text/plain', buffer: Buffer.from(apalacheOkCfg) },
+  ]);
+  await page.waitForTimeout(800);
+  await fileRow('ApalacheSpec.tla').hover();
+  await fileRow('ApalacheSpec.tla').locator('button[title="検証対象にする"]').click();
+  await fileRow('ApalacheBug.cfg').hover();
+  await fileRow('ApalacheBug.cfg').locator('button[title="使用する設定にする"]').click();
+  await page.getByRole('button', { name: /オプション/ }).click();
+  await page.locator('.options-bar label', { hasText: 'プリセット' }).locator('select').selectOption('apalache');
+  await page.waitForTimeout(200);
+  const backendSelect = page.locator('.options-bar label', { hasText: '検証エンジン' }).locator('select');
+  const apalachePresetOk = (await backendSelect.inputValue()) === 'apalache';
+  const lengthInput = page.locator('.options-bar label', { hasText: '計算長' }).locator('input');
+  await lengthInput.fill('5');
+  check('Apalache プリセットと計算長を設定できる', apalachePresetOk && (await lengthInput.inputValue()) === '5');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: /検証実行/ }).click();
+  await page.waitForSelector('.result-card.error .mode-badge.apalache', { timeout: 120000 });
+  const apalacheBugText = await page.locator('.result-card').innerText();
+  check('Apalache で不変条件違反を検出する',
+    /不変条件違反/.test(apalacheBugText) && /Apalache length 5/.test(apalacheBugText), apalacheBugText.split('\n')[0]);
+  await page.getByRole('button', { name: /トレース/ }).click();
+  await page.waitForTimeout(500);
+  const apalacheSteps = await page.locator('.step-pill').count();
+  check('Apalache の反例トレースを表示する', apalacheSteps === 4, `steps=${apalacheSteps}`);
+  await page.screenshot({ path: OUT + 'shot-apalache.png' });
+  await fileRow('ApalacheOk.cfg').hover();
+  await fileRow('ApalacheOk.cfg').locator('button[title="使用する設定にする"]').click();
+  await page.getByRole('button', { name: /検証実行/ }).click();
+  await page.waitForSelector('.result-card.ok .mode-badge.apalache', { timeout: 120000 });
+  const apalacheOkText = await page.locator('.result-card').innerText();
+  check('Apalache の有界成功を分類する',
+    /Apalache（有界・長さ上限）/.test(apalacheOkText) && /無制限の証明ではありません/.test(apalacheOkText),
+    apalacheOkText.split('\n')[1] || apalacheOkText.split('\n')[0]);
+  await page.getByRole('button', { name: /オプション/ }).click();
+  await page.locator('.options-bar label', { hasText: '検証エンジン' }).locator('select').selectOption('tlc');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+} else {
+  console.log('SKIP Apalache E2E (image unavailable)');
+}
+
+// --- 8d. batch verification ----------------------------------------------
+const batchTla = `---- MODULE Batch ----\nEXTENDS Integers\n\nVARIABLE x\n\nInit == x = 0\nNext == x < 3 /\\ x' = x + 1\nInv == x <= 3\nStrong == x <= 1\n====\n`;
+const batchOkCfg = 'INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n';
+const batchBugCfg = 'INIT Init\nNEXT Next\nINVARIANT Strong\nCHECK_DEADLOCK FALSE\n';
+await page.locator('input[type=file]').first().setInputFiles([
+  { name: 'Batch.tla', mimeType: 'text/plain', buffer: Buffer.from(batchTla) },
+  { name: 'BatchOk.cfg', mimeType: 'text/plain', buffer: Buffer.from(batchOkCfg) },
+  { name: 'BatchBug.cfg', mimeType: 'text/plain', buffer: Buffer.from(batchBugCfg) },
+]);
+await page.waitForTimeout(700);
+await page.getByRole('button', { name: /バッチ/ }).click();
+await page.waitForSelector('.batch-modal');
+check('バッチ検証モーダルが開く', await page.locator('.batch-modal').isVisible());
+const allBatch = page.locator('.batch-toolbar input[type=checkbox]');
+if (await allBatch.isChecked()) await allBatch.uncheck();
+await page.locator('.batch-row', { hasText: 'BatchOk.cfg' }).locator('input[type=checkbox]').check();
+await page.locator('.batch-row', { hasText: 'BatchBug.cfg' }).locator('input[type=checkbox]').check();
+const profileOptions = await page.locator('.batch-row', { hasText: 'BatchOk.cfg' }).locator('select').nth(1).locator('option').count();
+check('バッチでオプションプロファイルを選べる', profileOptions >= 4, `profiles=${profileOptions}`);
+await page.locator('.batch-foot .primary').click();
+await page.waitForSelector('.batch-status.ok', { timeout: 120000 });
+await page.waitForSelector('.batch-status.error', { timeout: 120000 });
+const batchStatuses = await page.locator('.batch-status').allInnerTexts();
+const batchOkStatus = await page.locator('.batch-row', { hasText: 'BatchOk.cfg' }).locator('.batch-status').innerText();
+const batchBugStatus = await page.locator('.batch-row', { hasText: 'BatchBug.cfg' }).locator('.batch-status').innerText();
+check('バッチ結果マトリクスで成功と失敗を区別する',
+  /^✓/.test(batchOkStatus) && /^✕/.test(batchBugStatus),
+  batchStatuses.filter((t) => /^[✓✕]/.test(t)).join(' / '));
+check('バッチ結果から個別の実行結果を開ける', (await page.locator('.batch-actions button').count()) === 2);
+await page.screenshot({ path: OUT + 'shot-batch.png' });
+await page.locator('.batch-foot').getByRole('button', { name: '閉じる', exact: true }).click();
 
 // --- 9. export -------------------------------------------------------------
 const zipPromise = page.waitForEvent('download');

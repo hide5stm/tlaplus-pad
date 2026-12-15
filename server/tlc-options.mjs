@@ -8,7 +8,10 @@ function clampInt(value, fallback, lo, hi) {
 
 export function normalizeOptions(input = {}) {
   const mode = ['bfs', 'simulate', 'dfs'].includes(input.mode) ? input.mode : 'bfs';
+  const backend = input.backend === 'apalache' ? 'apalache' : 'tlc';
   return {
+    backend,
+    apalacheLength: clampInt(input.apalacheLength, 10, 1, 1000),
     workers: clampInt(input.workers, 2, 1, 8),
     timeoutSec: clampInt(input.timeoutSec, 60, 5, LIMITS.maxTimeoutSec),
     memoryMb: clampInt(input.memoryMb, 1024, 256, LIMITS.maxMemoryMb),

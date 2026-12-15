@@ -123,6 +123,18 @@
 - [x] CI に rootless Podman ジョブを追加（smoke + E2E 94 項目）
 - [x] バージョン 0.3.0 / タグ / Release
 
+## v0.4.0（対応済み）
+
+- [x] フォーマッタ v2（TLA+ 演算子本体・LET/IN・IF/THEN/ELSE・bullets・PlusCal）
+- [x] `==` 周りの空白整形と選択範囲整形
+- [x] Apalache v0.63.0 バックエンド（digest 固定イメージ）
+- [x] Apalache の引数生成、結果分類、型診断、ITF トレース表示
+- [x] Apalache プリセットと計算長オプション
+- [x] バッチ検証モーダル（複数 `.cfg` / 対象 / オプションプロファイル）
+- [x] バッチ結果マトリクスと個別結果表示、各ジョブの履歴保存
+- [x] ユニットテスト（Apalache / ITF / フォーマッタ）と E2E 102 項目
+- [x] バージョン 0.4.0 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

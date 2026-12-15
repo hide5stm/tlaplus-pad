@@ -88,6 +88,14 @@ function execDocker(args, timeout = 5000) {
   });
 }
 
+export async function imageStatus(image) {
+  const result = await execDocker(['image', 'inspect', image, '--format', '{{.Id}}']);
+  if (result.error) {
+    return { ok: false, image, error: result.stderr.trim() || 'コンテナイメージが見つかりません' };
+  }
+  return { ok: true, image, id: result.stdout.trim().slice(0, 19) };
+}
+
 export async function dockerStatus() {
   const result = await execDocker(['image', 'inspect', IMAGE, '--format', '{{.Id}}']);
   const engine = await detectEngine();
@@ -159,6 +167,12 @@ export async function runJvm(mainClass, args, opts = {}) {
     memoryMb = 1024,
     workers = 2,
     maxDiskMb = LIMITS.defaultDiskMb,
+    image = IMAGE,
+    entrypoint = null,
+    command = null,
+    mountJar = true,
+    env = null,
+    tmpfsMb = 128,
     signal = null,
   } = opts;
 
@@ -179,7 +193,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     '--label', 'tlaplus-pad=1',
     '--network', 'none',
     '--read-only',
-    '--tmpfs', '/tmp:rw,size=128m',
+    '--tmpfs', `/tmp:rw,size=${Math.max(64, tmpfsMb)}m`,
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--memory', `${containerMemory}m`,
@@ -192,17 +206,21 @@ export async function runJvm(mainClass, args, opts = {}) {
     '--stop-timeout', '1',
     ...(uid !== null && !rootless ? ['--user', `${uid}:${gid ?? uid}`] : []),
     '-v', `${path.join(HOST_RUNTIME_DIR, path.basename(runDir))}:${CONTAINER_WORK}:rw`,
-    '-v', `${HOST_JAR}:${CONTAINER_JAR}:ro`,
+    ...(mountJar ? ['-v', `${HOST_JAR}:${CONTAINER_JAR}:ro`] : []),
+    ...Object.entries(env || {}).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     '-w', CONTAINER_WORK,
     '--pull=never',
-    IMAGE,
-    '-XX:+UseParallelGC',
-    '-XX:-UsePerfData',
-    `-Xmx${memoryMb}m`,
-    '-Djava.io.tmpdir=/tmp',
-    '-cp', CONTAINER_JAR,
-    mainClass,
-    ...args,
+    ...(entrypoint ? ['--entrypoint', entrypoint] : []),
+    image,
+    ...(command || [
+      '-XX:+UseParallelGC',
+      '-XX:-UsePerfData',
+      `-Xmx${memoryMb}m`,
+      '-Djava.io.tmpdir=/tmp',
+      '-cp', CONTAINER_JAR,
+      mainClass,
+      ...args,
+    ]),
   ];
 
   return new Promise((resolve) => {

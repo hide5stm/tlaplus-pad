@@ -31,7 +31,7 @@ services:
     build:
       context: .
       dockerfile: docker/app.Dockerfile
-    image: tlaplus-pad-app:0.3.0
+    image: tlaplus-pad-app:0.4.0
     container_name: tlaplus-pad
     user: "${PAD_UID:-1000}:${PAD_GID:-1000}"
     ports:

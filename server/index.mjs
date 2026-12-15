@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JAR, ROOT, isPlusCal, makeRunDir, removeRunDir } from './java.mjs';
-import { cleanupOrphans, dockerStatus, runJvm } from './docker.mjs';
+import { cleanupOrphans, dockerStatus, imageStatus, runJvm } from './docker.mjs';
+import {
+  APALACHE_ENTRYPOINT, APALACHE_IMAGE, APALACHE_VERSION,
+  buildApalacheArgs, findApalacheTrace, parseApalacheResult, stripAnsi,
+} from './apalache.mjs';
 import { outcome, parsePcalDiagnostics, parseSanyDiagnostics, parseTlcResult } from './parse.mjs';
 import { buildTlcArgs, extractCoverage, normalizeOptions } from './tlc-options.mjs';
 import { parseJsonTrace } from './trace-json.mjs';
@@ -70,6 +74,7 @@ app.get('/api/health', async (_req, res) => {
   } catch {
     jar = false;
   }
+  const apalache = await imageStatus(APALACHE_IMAGE);
   res.status(docker.ok && jar ? 200 : 503).json({
     ok: docker.ok && jar,
     jar: jar ? path.relative(ROOT, JAR) : null,
@@ -78,6 +83,7 @@ app.get('/api/health', async (_req, res) => {
     versions: VERSIONS,
     node: process.version,
     docker,
+    apalache: { ...apalache, version: APALACHE_VERSION },
     limits: LIMITS,
     limiter: { active: limiter.active, queued: limiter.queued, maxActive: limiter.maxActive },
   });
@@ -284,6 +290,95 @@ app.post('/api/verify', async (req, res) => {
     const cfgPath = path.join(dir, 'model.cfg');
     await fs.writeFile(cfgPath, ws.cfg || DEFAULT_CFG, 'utf8');
 
+    if (options.backend === 'apalache') {
+      send({
+        type: 'status',
+        phase: 'run',
+        message: `Apalache 起動 (length=${options.apalacheLength}, timeout=${options.timeoutSec}s, -Xmx${Math.max(256, options.memoryMb - 512)}m, disk=${options.diskMb}MB)`,
+      });
+      send({ type: 'translations', translations, main: ws.main });
+      const apalacheArgs = buildApalacheArgs(options, 'model.cfg', ws.main);
+      const jvmHeapMb = Math.max(256, options.memoryMb - 512);
+      const result = await runJvm(null, [], {
+        runDir: dir,
+        timeoutMs: options.timeoutSec * 1000,
+        maxOutput: LIMITS.outputMb * 1024 * 1024,
+        memoryMb: options.memoryMb,
+        workers: options.workers,
+        maxDiskMb: options.diskMb,
+        signal,
+        image: APALACHE_IMAGE,
+        entrypoint: APALACHE_ENTRYPOINT,
+        command: apalacheArgs,
+        mountJar: false,
+        tmpfsMb: 256,
+        env: { HOME: '/tmp', TMPDIR: '/tmp', JVM_ARGS: `-Xmx${jvmHeapMb}m` },
+        onChild: (c) => { child = c; if (aborted) c.kill(); },
+        onLine: (stream, line) => {
+          line = stripAnsi(line);
+          if (line.length > 4000) line = line.slice(0, 4000) + '…';
+          send({ type: 'log', stream, line });
+        },
+      });
+
+      const output = `${result.stdout}\n${result.stderr}`;
+      const summary = parseApalacheResult(output, { length: options.apalacheLength });
+      let outcomeInfo = summary.outcome;
+      if (result.timedOut) {
+        summary.error = `タイムアウト (${options.timeoutSec}秒) のため Apalache を停止しました`;
+        outcomeInfo = outcome('timeout', { mode: 'apalache' });
+      } else if (result.aborted) {
+        summary.error = 'クライアントの切断または停止により Apalache を中断しました';
+        outcomeInfo = outcome('aborted', { mode: 'apalache' });
+      } else if (result.overflow || result.diskExceeded) {
+        summary.error = result.overflow
+          ? '出力が上限を超えたため Apalache を停止しました'
+          : 'ディスク使用量が上限を超えたため Apalache を停止しました';
+        outcomeInfo = outcome('resource-limit', { mode: 'apalache' });
+      }
+      if (result.timedOut || result.aborted || result.overflow || result.diskExceeded) summary.ok = false;
+
+      let traceData = null;
+      if (outcomeInfo?.conclusive) {
+        try {
+          traceData = await findApalacheTrace(dir, {
+            maxStates: LIMITS.maxTraceStates,
+            maxFileMb: LIMITS.traceFileMb,
+          });
+        } catch {
+          traceData = null;
+        }
+      }
+      const diagnostics = summary.ok
+        ? []
+        : attachFiles(summary.diagnostics || [], moduleToFile(translations), ws.main, lineMaps);
+
+      send({
+        type: 'result',
+        ok: runSucceeded(result, summary),
+        stage: 'apalache',
+        backend: 'apalache',
+        error: summary.error,
+        errors: summary.errors,
+        stats: summary.stats,
+        translated: translations[ws.main] || '',
+        outcome: outcomeInfo,
+        exhaustive: outcomeInfo?.exhaustive,
+        conclusive: outcomeInfo?.conclusive,
+        trace: [],
+        traceSummary: { summarized: false, totalStates: 0, omittedStates: 0 },
+        traceData,
+        graph: '',
+        graphError: '',
+        coverage: '',
+        options,
+        main: ws.main,
+        exitCode: result.code,
+        diagnostics,
+      });
+      return;
+    }
+
     const modeLabel = options.mode === 'simulate'
       ? `simulation (${options.simulations} traces, depth ${options.depth})`
       : options.mode === 'dfs'
@@ -371,6 +466,7 @@ app.post('/api/verify', async (req, res) => {
       type: 'result',
       ok: runSucceeded(result, summary),
       stage: 'tlc',
+      backend: 'tlc',
       error: summary.error,
       errors: summary.errors,
       stats: summary.stats,

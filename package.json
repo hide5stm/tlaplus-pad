@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -38,7 +38,8 @@
     "podman:build": "podman build -t tlaplus-pad-jre:17 docker",
     "podman:logs": "podman-compose logs -f pad",
     "podman:build:app": "podman-compose build pad",
-    "podman:status": "podman image inspect tlaplus-pad-jre:17 --format '{{.Id}}'"
+    "podman:status": "podman image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
+    "apalache:pull": "bash scripts/apalache-pull.sh"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",

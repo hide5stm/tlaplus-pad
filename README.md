@@ -14,10 +14,12 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | 構文ハイライト | TLA+ / PlusCal / TLC 設定ファイル（`.cfg`） |
 | Lint | tree-sitter（WASM）の即時構文検査 + SANY。**診断位置は生成 TLA+ から元の PlusCal ラベルへ逆引き** |
 | ナビゲーション | `F12` / Ctrl+クリックで**スコープを考慮して**定義へ、`Shift+F12` で参照検索、`F2` でスコープ内リネーム。アウトラインは種類別グループ＋検索 |
-| エディタ | コメント切替（`Ctrl-/`）、コード折りたたみ、検索、複数ファイルごとの undo 履歴、コマンドパレット、空白整形、インデント操作、変更可能なキーバインド |
+| エディタ | コメント切替（`Ctrl-/`）、コード折りたたみ、検索、複数ファイルごとの undo 履歴、コマンドパレット、TLA+ / PlusCal インデント整形（LET/IN・IF/THEN/ELSE・bullets・PlusCal braces）、変更可能なキーバインド |
 | PlusCal 変換 | C-syntax を TLA+ に一括変換し、「生成 TLA+」タブに表示 |
 | **トレースエクスプローラ** | 反例の状態を前後移動、変数差分の強調と「変更のみ」フィルタ、状態遷移一覧、アクションから PlusCal ラベル／生成 TLA+ の該当行へジャンプ、生データ表示、JSON エクスポート |
+| **検証バックエンド** | TLC（BFS / Simulation / DFS）と Apalache（有界シンボリック・digest 固定イメージ）。エンジン切替、型診断、ITF 反例トレース |
 | **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize、ディスク上限 |
+| **バッチ検証** | 複数の `.cfg`・検証対象・オプションプロファイルを一括実行し、結果マトリクス表示。各実行は履歴に保存 |
 | **大規模モデル** | 実行プリセット（標準 / 大規模 BFS / Simulation / DFS）、heap・timeout・disk 上限、トレース要約、サイジングガイド |
 | **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
 | **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
@@ -38,9 +40,12 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docs/rootless-docker.md # rootless Docker の手順
 ├── docs/podman.md          # Podman の起動・切替・互換性
 ├── docs/large-models.md    # 大規模モデルのサイジングと資源管理
+├── docs/apalache.md        # Apalache バックエンド
+├── docs/batch.md           # バッチ検証
 ├── docs/tla-tools-source.md # TLA+ Tools の固定ミラーと更新手順
 ├── scripts/
 │   ├── fetch-tla2tools.sh  # 固定ミラー JAR の取得 + SHA-256 検証
+│   ├── apalache-pull.sh    # Apalache イメージ（digest 固定）の取得
 │   ├── docker-up.sh        # Docker / Podman のセットアップ + compose 起動
 │   └── stack-down.sh       # 使用中エンジンの compose down
 ├── tools/                  # JAR は Git 管理外（fetch スクリプトで取得）
@@ -52,6 +57,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── server/
 │   ├── index.mjs           #   API / SSE
 │   ├── docker.mjs          #   コンテナ実行（Docker / Podman）・サンドボックス
+│   ├── apalache.mjs        #   Apalache 引数・結果・ITF 解析
 │   ├── workspace.mjs       #   複数ファイルの正規化・一括変換
 │   ├── tlc-options.mjs     #   TLC 引数生成・カバレッジ抽出
 │   ├── trace-json.mjs      #   -dumpTrace json の構造化
@@ -76,6 +82,7 @@ npm run tools:fetch      # 固定ミラーの tla2tools.jar を取得（SHA-256 
 npm run docker:build     # Docker 用 tlaplus-pad-jre:17 イメージを作成
 # または
 npm run podman:build     # Podman 用 tlaplus-pad-jre:17 イメージを作成
+npm run apalache:pull    # Apalache イメージを取得（Apalache を使う場合）
 npm run dev
 ```
 
@@ -228,7 +235,7 @@ Emacs キーバインド以外の、このツール固有のショートカッ�
 |---|---|
 | `Ctrl/Cmd` + `Enter` | 検証実行（TLC） |
 | `Ctrl/Cmd` + `Shift` + `P` | コマンドパレット |
-| `Shift` + `Alt` + `F` | ドキュメント整形（末尾空白・空行） |
+| `Shift` + `Alt` + `F` | ドキュメント整形 |
 | `Ctrl` + `Space` | コード補完を起動 |
 | `F12` | 定義へジャンプ |
 | `Shift` + `F12` | 参照検索 |
@@ -275,7 +282,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.3.0` を常時表示
+- ヘッダーのタイトル横に `v0.4.0` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / コンテナエンジン・イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、コンテナエンジン / イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
@@ -321,7 +328,7 @@ npm run test:web       # run bundle（ハッシュ・比較・インポート）
 npm run test:package   # kill ring のユニットテスト
 ```
 
-Docker または Podman イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+Docker または Podman イメージのビルドが必要です（Apalache 検証には `npm run apalache:pull` も必要）。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・Apalache・バッチ検証・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
 
 ## 大規模モデル
 
