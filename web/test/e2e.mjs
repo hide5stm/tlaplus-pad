@@ -39,7 +39,11 @@ await page.goto(APP_URL, { waitUntil: 'networkidle' });
 await page.waitForSelector('.cm-editor', { timeout: 15000 });
 check('エディタが2つ以上表示される', (await page.locator('.cm-editor').count()) >= 2);
 const healthText = await page.locator('.health').innerText();
-check('Docker サンドボックスが有効', /Docker ready/.test(healthText), healthText);
+check('コンテナサンドボックスが有効', /(Docker|Podman) ready/.test(healthText), healthText);
+const healthState = await (await page.request.get(new URL('/api/health', APP_URL).toString())).json();
+check('コンテナエンジンとバージョンが検出される',
+  ['docker', 'podman'].includes(healthState.docker?.engine) && Boolean(healthState.docker?.engineVersion),
+  `${healthState.docker?.engine} ${healthState.docker?.engineVersion}`);
 
 async function verifyApi(mode, cfgFile, extra = {}) {
   const files = [{ name: 'Counter.tla', content: await fs.readFile('specs/Counter.tla', 'utf8') }];

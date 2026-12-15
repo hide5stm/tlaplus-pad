@@ -2,7 +2,7 @@
 
 TLC の BFS は、到達した全状態の指紋（fingerprint）をメモリに保持します。
 そのため大規模モデルでは、**状態数 × 1 状態あたりのサイズ**がメモリ使用量の
-主要因になります。TLA+ Pad は 1 回の検証を独立した Docker コンテナで実行し、
+主要因になります。TLA+ Pad は 1 回の検証を独立した Docker / Podman コンテナで実行し、
 CPU・メモリ・ディスク・出力・トレース表示をそれぞれ制限します。
 
 ## 8M 状態の実測例
@@ -75,7 +75,8 @@ npm run bench:8m
 値を変えたら Pad コンテナを作り直します。
 
 ```bash
-docker compose up -d --force-recreate pad
+docker compose up -d --force-recreate pad     # Docker の場合
+podman-compose up -d --force-recreate pad     # Podman の場合
 curl -s http://127.0.0.1:8787/api/health | jq .limits
 ```
 

@@ -1,7 +1,7 @@
 # TLA+ Pad sandbox runtime.
 # Only the JDK lives in the image; the tla2tools.jar and the workspace are
 # bind-mounted read-only / read-write respectively at run time.
-FROM eclipse-temurin:17-jre-alpine@sha256:2b4113ae80e31f103b284dd3bc3e008add670cf8555417b5b289fa1128f2f0a3
+FROM docker.io/library/eclipse-temurin:17-jre-alpine@sha256:2b4113ae80e31f103b284dd3bc3e008add670cf8555417b5b289fa1128f2f0a3
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \

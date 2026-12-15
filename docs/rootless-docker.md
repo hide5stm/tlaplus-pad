@@ -1,6 +1,6 @@
 # Rootless Docker
 
-TLA+ Pad supports rootless Docker. In rootless mode the Docker daemon runs as
+TLA+ Pad supports rootless Docker. See [`podman.md`](podman.md) for Podman. In rootless mode the Docker daemon runs as
 your user, not as root.
 
 ## Prerequisites

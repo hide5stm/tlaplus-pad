@@ -1,7 +1,7 @@
 # TLA+ Pad
 
 TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補完・Lint・TLC によるモデル検査・反例トレース探索を 1 画面で実行できます。
-**Java はホストに不要**で、TLC / SANY / pcal.trans はすべて Docker コンテナ内で実行されます。
+**Java はホストに不要**で、TLC / SANY / pcal.trans はすべて Docker または Podman コンテナ内で実行されます。
 
 ![反例トレースの画面](web/test/shot-trace-explorer.png)
 
@@ -23,9 +23,9 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
 | **モデル設定 GUI** | `.cfg` をフォームで編集（SPECIFICATION / INIT / NEXT、定数、不変条件、プロパティ、SYMMETRY、CHECK_DEADLOCK など）。テキスト編集へ切替可能 |
 | **実行履歴** | 直近 20 実行を IndexedDB に保存。結果・反例・ログ・構成を再表示、再実行、復元、JSON エクスポート／インポート、スナップショットハッシュ、2 実行の比較、環境メタデータ |
-| **Docker サンドボックス** | ネットワーク遮断、read-only rootfs、非特権ユーザー、cap-drop ALL、メモリ / CPU / PID 制限 |
+| **コンテナサンドボックス** | Docker / Podman 対応。ネットワーク遮断、read-only rootfs、非特権ユーザー、cap-drop ALL、メモリ / CPU / PID 制限 |
 | **Emacs キーバインド** | Ctrl-p/n/b/f/a/e、Ctrl-k → Ctrl-y の kill ring、Ctrl-v ページ送り、Ctrl-w/Alt-w、`Alt-<` / `Alt->`。オプションで無効化可能 |
-| **バージョン表示** | ヘッダーに常時表示、ロゴホバーでポップアップ、About モーダルに TLA+ Pad / TLA+ Tools / TLC / Docker の情報 |
+| **バージョン表示** | ヘッダーに常時表示、ロゴホバーでポップアップ、About モーダルに TLA+ Pad / TLA+ Tools / TLC / コンテナエンジンの情報 |
 | フォント | エディタ 15px、UI 13px、出力ログ・トレース 16px |
 
 ## 構成
@@ -36,20 +36,22 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docker/app.Dockerfile   # Pad 本体（Node API + ビルド済みフロント）
 ├── docker-compose.yml      # Pad + socket-proxy + TLC サンドボックスの構成
 ├── docs/rootless-docker.md # rootless Docker の手順
+├── docs/podman.md          # Podman の起動・切替・互換性
 ├── docs/large-models.md    # 大規模モデルのサイジングと資源管理
 ├── docs/tla-tools-source.md # TLA+ Tools の固定ミラーと更新手順
 ├── scripts/
 │   ├── fetch-tla2tools.sh  # 固定ミラー JAR の取得 + SHA-256 検証
-│   └── docker-up.sh        # セットアップ + compose 起動
+│   ├── docker-up.sh        # Docker / Podman のセットアップ + compose 起動
+│   └── stack-down.sh       # 使用中エンジンの compose down
 ├── tools/                  # JAR は Git 管理外（fetch スクリプトで取得）
-├── bin/tla                 # CLI ラッパー（Docker 経由）
+├── bin/tla                 # CLI ラッパー（Docker / Podman 経由）
 ├── specs/                  # サンプル仕様
 ├── benchmarks/             # 大規模モデルのベンチマーク（8M 状態）
 ├── packages/
 │   └── emacs-codemirror/   # 再利用可能な Emacs キーバインド（CodeMirror 6）
 ├── server/
 │   ├── index.mjs           #   API / SSE
-│   ├── docker.mjs          #   Docker 実行・サンドボックス・コンテナ後始末
+│   ├── docker.mjs          #   コンテナ実行（Docker / Podman）・サンドボックス
 │   ├── workspace.mjs       #   複数ファイルの正規化・一括変換
 │   ├── tlc-options.mjs     #   TLC 引数生成・カバレッジ抽出
 │   ├── trace-json.mjs      #   -dumpTrace json の構造化
@@ -66,16 +68,18 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 
 ## セットアップ
 
-必要なもの: **Node.js 22.12+** と **Docker**（Java のインストールは不要です）。
+必要なもの: **Node.js 22.12+** と **Docker または Podman**（Java のインストールは不要です）。
 
 ```bash
 npm install
 npm run tools:fetch      # 固定ミラーの tla2tools.jar を取得（SHA-256 検証）
-npm run docker:build     # tlaplus-pad-jre:17 イメージを作成
+npm run docker:build     # Docker 用 tlaplus-pad-jre:17 イメージを作成
+# または
+npm run podman:build     # Podman 用 tlaplus-pad-jre:17 イメージを作成
 npm run dev
 ```
 
-`tla2tools.jar` は Git リポジトリ／履歴に含まれません。`npm run setup` で JAR 取得と Docker イメージ作成をまとめて実行できます。
+`tla2tools.jar` は Git リポジトリ／履歴に含まれません。`npm run setup` で JAR 取得と Docker イメージ作成をまとめて実行できます（Podman は `npm run tools:fetch && npm run podman:build`）。
 
 JAR はプロジェクト管理の不変ミラー Release（`tools-tla2tools-v1.8.0-20261213`）から取得し、SHA-256 で検証します。上流 GitHub Release のアセットが差し替えられても CI は影響を受けません。別のミラーを使う場合は `TLA2TOOLS_URL` と `TLA2TOOLS_SHA256` を同時に指定してください。詳細は [`docs/tla-tools-source.md`](docs/tla-tools-source.md) を参照してください。
 
@@ -90,28 +94,32 @@ npm run server
 # http://127.0.0.1:8787/
 ```
 
-Docker イメージが無い場合、API のヘルスチェックが失敗し、UI に「API 未接続」と表示されます。`npm run docker:build` を実行してください。
+コンテナイメージが無い場合、API のヘルスチェックが失敗し、UI に「API 未接続」と表示されます。`npm run docker:build` または `npm run podman:build` を実行してください。
 
-## Pad 本体を Docker で起動
+## Pad 本体を Docker / Podman で起動
 
 API サーバーとフロントエンドもコンテナで動かせます。
 
 ```bash
 npm run docker:up
+# または
+npm run podman:up
 # http://127.0.0.1:8787/
 ```
+
+停止は `npm run docker:down` / `npm run podman:down` です。
 
 `scripts/docker-up.sh` が以下を行います。
 
 - SHA-256 固定ミラーからの `tla2tools.jar` 取得と検証
-- TLC 用 `tlaplus-pad-jre:17` イメージのビルド
-- `.env` にホスト側の `runtime/` と JAR のパス、Docker socket の GID を設定
-- `docker compose up --build -d`
+- TLC 用 `tlaplus-pad-jre:17` イメージのビルド（`docker build` / `podman build`）
+- `.env` にホスト側の `runtime/`、JAR パス、コンテナ API socket、エンジン種別を設定
+- `docker compose` / `podman compose` / `podman-compose` で `up --build -d`
 
 構成:
 
 - `pad` コンテナ: Node API + ビルド済みフロント。`127.0.0.1:8787` のみ公開
-- `socket-proxy` コンテナ: Docker API の必要エンドポイントだけを許可（Pad は直接 socket をマウントしない）
+- `socket-proxy` コンテナ: Docker 互換 API の必要エンドポイントだけを許可（Pad は直接 socket をマウントしない）
 - TLC コンテナ: Pad から socket-proxy 経由で 1 実行ごとに起動
 - `./runtime` と `./tools` を共有し、TLC コンテナにはホスト側パスを渡す
 
@@ -128,11 +136,22 @@ export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
 npm run docker:up
 ```
 
-詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。CI でも rootless Docker を起動し、socket-proxy 経由の Compose smoke test と E2E 93 項目を実行しています。
+詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。CI でも rootless Docker を起動し、socket-proxy 経由の Compose smoke test と E2E 94 項目を実行しています。
 
-**注意:** `socket-proxy` は Docker API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
+### Rootless Podman
 
-## Docker サンドボックス
+rootless Podman にも対応しています。`npm run podman:up` が Podman API socket の起動、JRE イメージのビルド、`.env` の更新、`podman-compose` での起動まで行います。
+
+```bash
+systemctl --user enable --now podman.socket
+npm run podman:up
+```
+
+Pad コンテナ内の Docker CLI は Docker 互換 API クライアントとして socket-proxy 経由で Podman API に接続します。詳細と切替手順は [`docs/podman.md`](docs/podman.md) を参照してください。
+
+**注意:** `socket-proxy` は Docker 互換 API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
+
+## コンテナサンドボックス
 
 `server/docker.mjs` がすべての JVM 実行を次の条件で起動します。
 
@@ -143,7 +162,7 @@ npm run docker:up
 - `--user <host uid>:<host gid>`（root を使わない）
 - `--cap-drop ALL` / `--security-opt no-new-privileges`
 - `--memory` / `--memory-swap` / `--cpus` / `--pids-limit`
-- タイムアウト時は `docker kill` + `docker rm -f` で確実に停止
+- タイムアウト時はコンテナを kill + rm -f で確実に停止
 - サーバ起動時・終了時に `label=tlaplus-pad=1` の残存コンテナを掃除
 - 実行ディレクトリのディスク使用量を監視し、上限超過で停止（既定 512MB）
 
@@ -256,15 +275,15 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.2.11` を常時表示
-- 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / Docker イメージをポップアップ表示
-- **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、Docker イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
+- ヘッダーのタイトル横に `v0.3.0` を常時表示
+- 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / コンテナエンジン・イメージをポップアップ表示
+- **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、コンテナエンジン / イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
 ![About](web/test/shot-about.png)
 
 ## CLI
 
-CLI も Docker 経由で実行します（ホスト Java 不使用）。
+CLI も Docker / Podman 経由で実行します（ホスト Java 不使用）。
 
 ```bash
 cp specs/Counter.tla /tmp/Counter.tla
@@ -283,26 +302,26 @@ cp specs/Counter.tla /tmp/Counter.tla
 
 | メソッド | パス | 内容 |
 |---|---|---|
-| GET | `/api/health` | jar / Docker イメージ / サンドボックス状態 |
+| GET | `/api/health` | jar / コンテナエンジン（docker / podman） / イメージ / サンドボックス状態 |
 | POST | `/api/translate` | `{ files, main }` → 全 PlusCal の変換結果・診断 |
 | POST | `/api/lint` | `{ files, main }` → SANY 診断・変換後 TLA+ |
 | POST | `/api/verify` | `{ files, main, cfg, options }` → SSE でログ・結果を配信 |
 
-`options`: `workers`, `timeoutSec`, `memoryMb`, `mode` (`bfs` / `simulate` / `dfs`), `depth`, `simulations`, `dfidDepth`, `seed`, `coverageMin`, `maxSetSize`, `checkDeadlock`, `continueOnViolation`, `diffTrace`。
+`options`: `workers`, `timeoutSec`, `memoryMb`, `diskMb`, `mode` (`bfs` / `simulate` / `dfs`), `depth`, `simulations`, `dfidDepth`, `seed`, `coverageMin`, `maxSetSize`, `checkDeadlock`, `continueOnViolation`, `diffTrace`。
 
 `/api/verify` のイベント: `status` / `log` / `translations` / `result`。`result` には `stats`, `trace`, `traceData`（構造化トレース）, `translated`, `outcome`, `exhaustive`, `conclusive`, `coverage`, `options`, `diagnostics` が含まれます。
 
 ## テスト
 
 ```bash
-npm run test:e2e       # アプリ全体（要 Docker イメージ）
+npm run test:e2e       # アプリ全体（要コンテナイメージ）
 npm run test:unit      # サーバー / run bundle / Emacs パッケージ
 npm run test:server    # line-map / parse / tlc-options のユニットテスト
 npm run test:web       # run bundle（ハッシュ・比較・インポート）のテスト
 npm run test:package   # kill ring のユニットテスト
 ```
 
-Docker イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+Docker または Podman イメージのビルドが必要です。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
 
 ## 大規模モデル
 
@@ -324,7 +343,7 @@ Pad の API（heap 4GB / timeout 1800s / disk 4GB）経由でも約 8.9 秒で�
 ## 注意事項
 
 - API は `127.0.0.1` にのみバインドされます。
-- Docker デーモンへのアクセス権が必要です。サンドボックスはコンテナ分離であり、TLC の仕様自体は信頼できない入力として扱ってください。
+- Docker または Podman へのアクセス権が必要です。サンドボックスはコンテナ分離であり、TLC の仕様自体は信頼できない入力として扱ってください。
 - 実行履歴はブラウザの IndexedDB に最大 20 件保存されます。
 - cfg フォーム編集ではコメントや未知の行は保持されません。詳細設定はテキスト編集を使用してください。
 - 複数モジュールで `EXTENDS` を使う場合、ファイル名と `MODULE` 名を一致させてください（インポート・リネーム時に自動調整）。
@@ -365,5 +384,5 @@ TLA+ および TLA+ Tools の名称・著作権はそれぞれの権利者に帰
 - **ローカル・単一ユーザー向け**です。インターネット上の一般向けサービスとして公開しないでください。
 - API サーバーには認証機構がありません。既定では `127.0.0.1` にのみバインドされます。
 - 知人と共有する場合は、SSH トンネルや Tailscale など、信頼できる経路を使用してください。
-- Docker socket をマウントする構成では、Pad コンテナがホストの Docker を操作できます。信頼できる環境でのみ実行してください。
+- コンテナ API socket をマウントする構成では、Pad コンテナがホストの Docker / Podman を操作できます。信頼できる環境でのみ実行してください。
 - セキュリティ上の問題は GitHub の Security Advisories から報告してください（`SECURITY.md`）。

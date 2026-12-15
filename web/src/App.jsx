@@ -259,12 +259,14 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.2.11';
+  const studioVersion = versions?.studio || '0.3.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
   const tlcBuild = versions?.tlc || '—';
   const dockerInfo = healthInfo?.docker;
+  const containerEngine = dockerInfo?.engine || 'docker';
+  const containerLabel = containerEngine === 'podman' ? 'Podman' : 'Docker';
 
   useEffect(() => { filesRef.current = files; }, [files]);
   useEffect(() => { activeIdRef.current = activeId; }, [activeId]);
@@ -834,6 +836,8 @@ export default function App() {
           result: ev,
           environment: {
             padVersion: healthInfo?.versions?.studio,
+            engine: healthInfo?.docker?.engine,
+            engineVersion: healthInfo?.docker?.engineVersion,
             tlaTools: healthInfo?.versions?.tlaTools,
             jarHash: healthInfo?.versions?.tlaTools?.sha256,
             tlc: healthInfo?.versions?.tlc,
@@ -1535,7 +1539,7 @@ export default function App() {
               <div className="lt-title">TLA+ Pad <b>v{studioVersion}</b></div>
               <div>TLA+ Tools: {tlaToolsLabel}</div>
               <div>TLC build: {tlcBuild}</div>
-              <div>Docker: {dockerInfo?.image || '—'}</div>
+              <div>{containerLabel}: {dockerInfo?.image || '—'}</div>
               <div className="lt-hint">クリックで詳細（About）</div>
             </div>
           </div>
@@ -1556,7 +1560,7 @@ export default function App() {
             </select>
           </label>
           <div className={`health ${health}`} title="/api/health">
-            <i /> {health === 'ok' ? 'Docker ready' : health === 'checking' ? '接続確認中…' : 'API / Docker 未接続'}
+            <i /> {health === 'ok' ? `${containerLabel} ready` : health === 'checking' ? '接続確認中…' : `API / ${containerLabel} 未接続`}
           </div>
           <button className="about-btn" onClick={() => setShowAbout(true)} title="バージョン情報 (About)">
             About
@@ -1769,7 +1773,7 @@ export default function App() {
                   )}
                   {runMeta.environment?.dockerImage && (
                     <span className="history-env" title={JSON.stringify(runMeta.environment, null, 2)}>
-                      {runMeta.environment.dockerImage}
+                      {runMeta.environment.engine === 'podman' ? 'podman' : 'docker'} · {runMeta.environment.dockerImage}
                       {runMeta.environment.rootless ? ' · rootless' : ''}
                     </span>
                   )}
@@ -2595,6 +2599,7 @@ function RunComparison({ runs, onClear }) {
     const e = run.environment;
     if (!e) return '—';
     return [
+      e.engine || null,
       e.tlaTools?.implementation || e.tlaTools,
       e.tlc,
       e.dockerImage,
@@ -2733,6 +2738,7 @@ function HistoryPanel({
                   className="history-env"
                   title={JSON.stringify(run.environment, null, 2)}
                 >
+                  {run.environment.engine === 'podman' ? 'podman · ' : ''}
                   {run.environment.rootless ? 'rootless' : 'rootful'}
                 </span>
               )}
@@ -2874,8 +2880,9 @@ function AboutModal({ info, health, onClose }) {
 
   const v = info?.versions;
   const docker = info?.docker;
+  const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.2.11';
+  const studio = v?.studio || '0.3.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
@@ -2884,8 +2891,9 @@ function AboutModal({ info, health, onClose }) {
     ['TLA+ jar build', tlaTools?.build || '—'],
     ['TLA+ git revision', tlaTools?.git || '—'],
     ['TLA+ jar SHA-256', tlaTools?.sha256 || '—'],
-    ['Docker image', docker?.image || '—'],
-    ['Docker image ID', docker?.id || '—'],
+    ['Container engine', docker?.ok ? `${engineLabel}${docker.engineVersion ? ` ${docker.engineVersion}` : ''}` : '—'],
+    [`${engineLabel} image`, docker?.image || '—'],
+    [`${engineLabel} image ID`, docker?.id || '—'],
     ['Sandbox', docker?.ok ? docker.isolation : '利用不可'],
     ['Cgroup', docker?.cgroup ? `v${docker.cgroup.version} / ${docker.cgroup.driver}` : '—'],
     ['SBOM', v?.sbom ? `${v.sbom}（Release 添付）` : '—'],
@@ -2918,7 +2926,7 @@ function AboutModal({ info, health, onClose }) {
           ))}
           <dt>状態</dt>
           <dd className={health === 'ok' ? 'ok' : 'err'}>
-            {health === 'ok' ? 'Docker サンドボックス稼働中' : 'API / Docker に接続できません'}
+            {health === 'ok' ? `${engineLabel} サンドボックス稼働中` : `API / ${engineLabel} に接続できません`}
           </dd>
         </dl>
 
@@ -2951,7 +2959,7 @@ function AboutModal({ info, health, onClose }) {
         </div>
         <div className="about-note">
           キーバインドは「⚙ オプション → キーバインド設定…」で変更できます。Emacs キーバインドは無効化できます。
-          Java は Docker コンテナ内でのみ実行されます。
+          Java は {engineLabel} コンテナ内でのみ実行されます。
         </div>
       </div>
     </div>

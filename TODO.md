@@ -109,6 +109,19 @@
 - [x] `scripts/rootless-check.mjs` を追加
 - [x] バージョン 0.2.11 / タグ / Release
 
+## v0.3.0（対応済み）
+
+- [x] Podman / Podman Compose での起動・停止スクリプト
+- [x] `PAD_CONTAINER_ENGINE=podman` と rootless 判定
+- [x] Podman API socket を socket-proxy 経由で利用
+- [x] Podman 用にベースイメージを完全修飾名へ変更
+- [x] `/api/health` と UI に Podman エンジン・バージョン・イメージを表示
+- [x] 実行履歴・比較画面にコンテナエンジンを記録
+- [x] bin/tla の Docker / Podman 自動選択
+- [x] 現在の実行環境を rootless Podman へ切り替え、E2E 94 項目成功
+- [x] docs/podman.md に起動・切替・互換性を記載
+- [x] バージョン 0.3.0 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

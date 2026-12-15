@@ -156,3 +156,61 @@ jobs:
           find runtime -maxdepth 2 -ls 2>/dev/null | head -80 || true
       - if: always()
         run: docker compose down
+
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_URL: http://127.0.0.1:8787/
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install rootless Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman podman-compose uidmap slirp4netns netavark aardvark-dns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER" || true
+          runtime="/run/user/$(id -u)"
+          if [ ! -d "$runtime" ]; then
+            sudo mkdir -p "$runtime"
+            sudo chown "$(id -u):$(id -g)" "$runtime"
+          fi
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+      - name: Start Podman API socket
+        run: |
+          if ! systemctl --user start podman.socket; then
+            mkdir -p "$XDG_RUNTIME_DIR/podman"
+            nohup podman system service --time=0 "unix://$XDG_RUNTIME_DIR/podman/podman.sock" >/tmp/podman-api.log 2>&1 &
+          fi
+          for i in $(seq 1 30); do
+            [ -S "$XDG_RUNTIME_DIR/podman/podman.sock" ] && break
+            sleep 1
+          done
+          test -S "$XDG_RUNTIME_DIR/podman/podman.sock"
+          podman info --format 'rootless={{.Host.Security.Rootless}} cgroup={{.Host.CgroupsVersion}}/{{.Host.CgroupManager}}'
+      - run: npm ci
+      - run: rm -f .env
+      - run: npm run podman:up
+      - name: Wait for Pad
+        run: |
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8787/api/health && break
+            sleep 2
+          done
+      - run: node scripts/rootless-check.mjs
+      - run: node scripts/compose-smoke.mjs
+      - run: npm run test:e2e
+      - if: failure()
+        run: |
+          cat .env || true
+          podman info || true
+          podman ps -a || true
+          podman-compose logs pad || true
+          cat /tmp/podman-api.log 2>/dev/null || true
+          ls -la "$XDG_RUNTIME_DIR/podman" || true
+      - if: always()
+        run: npm run podman:down || true

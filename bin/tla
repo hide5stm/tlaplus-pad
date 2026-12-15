@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# TLA+ CLI wrappers — Java always runs inside the Docker sandbox image.
+# TLA+ CLI wrappers — Java always runs inside the container sandbox image.
+# Supports Docker and Podman (auto-detected, or PAD_CONTAINER_ENGINE=docker|podman).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAR="$ROOT/tools/tla2tools.jar"
@@ -16,37 +17,84 @@ usage() {
   echo "commands: pcal | sany | tlc | version"
 }
 
-SECURITY_OPTIONS="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
-if [[ -z "$SECURITY_OPTIONS" ]]; then
-  echo "Docker に接続できません。" >&2
-  exit 1
+ENGINE="${PAD_CONTAINER_ENGINE:-${PAD_ENGINE:-}}"
+if [[ -z "$ENGINE" && -f "$ROOT/.env" ]]; then
+  ENGINE="$(sed -n 's/^PAD_CONTAINER_ENGINE=//p' "$ROOT/.env" | tail -1)"
+fi
+if [[ -z "$ENGINE" ]]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ENGINE=docker
+  elif command -v podman >/dev/null 2>&1; then
+    ENGINE=podman
+  else
+    echo "Docker または Podman に接続できません。" >&2
+    exit 1
+  fi
 fi
 
-USER_ARGS=(--user "$(id -u):$(id -g)")
-if [[ "$SECURITY_OPTIONS" == *"name=rootless"* ]]; then
-  # Rootless Docker maps container root to the host user.
-  USER_ARGS=()
-fi
-
-run_in_docker() {
-  docker run --rm --name "tlaplus-cli-$$" \
-    --network none --read-only --tmpfs /tmp:rw,size=128m \
-    --cap-drop ALL --security-opt no-new-privileges \
-    "${USER_ARGS[@]}" \
-    -v "$WORKDIR:/work:rw" \
-    -v "$JAR:/opt/tla2tools.jar:ro" \
-    -w /work --pull=never \
-    "$IMAGE" \
-    -XX:+UseParallelGC -XX:-UsePerfData -Djava.io.tmpdir=/tmp \
-    -cp /opt/tla2tools.jar "$@"
-}
+case "$ENGINE" in
+  docker)
+    SECURITY_OPTIONS="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
+    if [[ -z "$SECURITY_OPTIONS" ]]; then
+      echo "Docker に接続できません。" >&2
+      exit 1
+    fi
+    USER_ARGS=(--user "$(id -u):$(id -g)")
+    if [[ "$SECURITY_OPTIONS" == *"name=rootless"* ]]; then
+      USER_ARGS=()
+    fi
+    run_in_container() {
+      docker run --rm --name "tlaplus-cli-$$" \
+        --network none --read-only --tmpfs /tmp:rw,size=128m \
+        --cap-drop ALL --security-opt no-new-privileges \
+        "${USER_ARGS[@]}" \
+        -v "$WORKDIR:/work:rw" \
+        -v "$JAR:/opt/tla2tools.jar:ro" \
+        -w /work --pull=never \
+        "$IMAGE" \
+        -XX:+UseParallelGC -XX:-UsePerfData -Djava.io.tmpdir=/tmp \
+        -cp /opt/tla2tools.jar "$@"
+    }
+    ;;
+  podman)
+    if ! command -v podman >/dev/null 2>&1; then
+      echo "podman が見つかりません。" >&2
+      exit 1
+    fi
+    ROOTLESS_VALUE="$(podman info --format '{{.Host.Security.Rootless}}' 2>/dev/null || true)"
+    if [[ -z "$ROOTLESS_VALUE" ]]; then
+      echo "Podman に接続できません。" >&2
+      exit 1
+    fi
+    USER_ARGS=(--user "$(id -u):$(id -g)")
+    if [[ "$ROOTLESS_VALUE" == "true" ]]; then
+      USER_ARGS=()
+    fi
+    run_in_container() {
+      podman run --rm --name "tlaplus-cli-$$" \
+        --network none --read-only --tmpfs /tmp:rw,size=128m \
+        --cap-drop ALL --security-opt no-new-privileges \
+        "${USER_ARGS[@]}" \
+        -v "$WORKDIR:/work:rw" \
+        -v "$JAR:/opt/tla2tools.jar:ro" \
+        -w /work --pull=never \
+        "$IMAGE" \
+        -XX:+UseParallelGC -XX:-UsePerfData -Djava.io.tmpdir=/tmp \
+        -cp /opt/tla2tools.jar "$@"
+    }
+    ;;
+  *)
+    echo "Unsupported container engine: $ENGINE" >&2
+    exit 1
+    ;;
+esac
 
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  pcal)    run_in_docker pcal.trans "$@" ;;
-  sany)    run_in_docker tla2sany.SANY "$@" ;;
-  tlc)     run_in_docker tlc2.TLC "$@" ;;
-  version) run_in_docker -version ;;
+  pcal)    run_in_container pcal.trans "$@" ;;
+  sany)    run_in_container tla2sany.SANY "$@" ;;
+  tlc)     run_in_container tlc2.TLC "$@" ;;
+  version) run_in_container -version ;;
   *) usage; exit 1 ;;
 esac

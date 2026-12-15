@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.2.11",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -28,11 +28,17 @@
     "notices:npm": "node scripts/generate-npm-notices.mjs",
     "setup": "npm run tools:fetch && npm run docker:build",
     "docker:build:app": "docker compose build pad",
-    "docker:up": "bash scripts/docker-up.sh",
-    "docker:down": "docker compose down",
+    "docker:up": "PAD_CONTAINER_ENGINE=docker bash scripts/docker-up.sh",
+    "docker:down": "bash scripts/stack-down.sh docker",
     "docker:logs": "docker compose logs -f pad",
     "licenses:collect": "node scripts/collect-npm-licenses.mjs",
-    "sbom": "npm sbom --sbom-format=spdx"
+    "sbom": "npm sbom --sbom-format=spdx",
+    "podman:up": "PAD_CONTAINER_ENGINE=podman bash scripts/docker-up.sh",
+    "podman:down": "bash scripts/stack-down.sh podman",
+    "podman:build": "podman build -t tlaplus-pad-jre:17 docker",
+    "podman:logs": "podman-compose logs -f pad",
+    "podman:build:app": "podman-compose build pad",
+    "podman:status": "podman image inspect tlaplus-pad-jre:17 --format '{{.Id}}'"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",

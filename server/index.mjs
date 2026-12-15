@@ -73,6 +73,7 @@ app.get('/api/health', async (_req, res) => {
   res.status(docker.ok && jar ? 200 : 503).json({
     ok: docker.ok && jar,
     jar: jar ? path.relative(ROOT, JAR) : null,
+    engine: docker.engine,
     version: `tla2tools ${VERSIONS.tlaTools.release}`,
     versions: VERSIONS,
     node: process.version,
@@ -217,7 +218,7 @@ app.post('/api/eval', async (req, res) => {
 
 /**
  * POST /api/verify  { files, main, cfg, options }
- * Runs TLC in a Docker sandbox and streams progress as Server-Sent Events.
+ * Runs TLC in a Docker/Podman sandbox and streams progress as Server-Sent Events.
  */
 app.post('/api/verify', async (req, res) => {
   let ws;
@@ -259,7 +260,7 @@ app.post('/api/verify', async (req, res) => {
     if (!docker.ok) {
       send({
         type: 'result', ok: false, stage: 'sandbox',
-        error: `Docker サンドボックスを利用できません: ${docker.error}`,
+        error: `コンテナサンドボックスを利用できません: ${docker.error}`,
         diagnostics: [], trace: [],
       });
       return;
@@ -401,8 +402,8 @@ app.post('/api/verify', async (req, res) => {
 
 function describeError(err) {
   const message = String(err?.message || err);
-  if (/docker/i.test(message) || /ENOENT/.test(message)) {
-    return `Docker 実行に失敗しました: ${message}`;
+  if (/docker|podman|container/i.test(message) || /ENOENT/.test(message)) {
+    return `コンテナ実行に失敗しました: ${message}`;
   }
   return message;
 }
@@ -424,10 +425,10 @@ try {
 const sandbox = await dockerStatus();
 await cleanupOrphans();
 if (!sandbox.ok) {
-  console.warn(`[sandbox] Docker イメージ ${sandbox.image} を利用できません: ${sandbox.error}`);
-  console.warn('[sandbox] 先に `npm run docker:build` を実行してください。');
+  console.warn(`[sandbox] コンテナイメージ ${sandbox.image} を利用できません: ${sandbox.error}`);
+  console.warn('[sandbox] 先に `npm run docker:build` または `npm run podman:build` を実行してください。');
 } else {
-  console.log(`[sandbox] docker image ${sandbox.image} (${sandbox.id})`);
+  console.log(`[sandbox] ${sandbox.engine} image ${sandbox.image} (${sandbox.id})`);
 }
 
 const shutdown = async (signal) => {

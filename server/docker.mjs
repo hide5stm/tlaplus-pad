@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { JAR, RUNTIME_DIR } from './java.mjs';
 import { LIMITS } from './limits.mjs';
@@ -11,11 +12,52 @@ const HOST_JAR = path.resolve(process.env.TLA_HOST_JAR || JAR);
 
 let modeCache = null;
 
+function envBool(name) {
+  const raw = process.env[name];
+  if (raw == null || raw === '') return null;
+  if (/^(1|true|yes)$/i.test(raw)) return true;
+  if (/^(0|false|no)$/i.test(raw)) return false;
+  return null;
+}
+
+async function detectEngine() {
+  const forced = (process.env.PAD_CONTAINER_ENGINE || process.env.PAD_ENGINE || '').toLowerCase();
+  if (forced === 'podman' || forced === 'docker') return forced;
+  const version = await execDocker(['version', '--format', '{{json .Server.Components}}']);
+  if (!version.error && /Podman Engine/i.test(version.stdout || '')) return 'podman';
+  return 'docker';
+}
+
+async function namespaceRootless() {
+  try {
+    const map = await fs.readFile('/proc/self/uid_map', 'utf8');
+    const first = map.trim().split(/\r?\n/)[0]?.trim().split(/\s+/);
+    if (!first || first.length < 2) return null;
+    return Number(first[1]) !== 0;
+  } catch {
+    return null;
+  }
+}
+
+function podmanCliRootless() {
+  return new Promise((resolve) => {
+    execFile('podman', ['info', '--format', '{{.Host.Security.Rootless}}'], { timeout: 5000 }, (error, stdout) => {
+      if (error) return resolve(null);
+      const value = String(stdout || '').trim();
+      if (/^true$/i.test(value)) return resolve(true);
+      if (/^false$/i.test(value)) return resolve(false);
+      resolve(null);
+    });
+  });
+}
+
 export async function getDockerMode() {
   if (modeCache !== null) return modeCache;
+  const engine = await detectEngine();
+
   const security = await execDocker(['info', '--format', '{{json .SecurityOptions}}']);
   if (security.error) {
-    throw new Error(`Docker モードを判定できません: ${security.stderr.trim() || 'docker info failed'}`);
+    throw new Error(`コンテナモードを判定できません: ${security.stderr.trim() || 'container runtime info failed'}`);
   }
   const cgroupInfo = await execDocker(['info', '--format', '{{.CgroupVersion}}|{{.CgroupDriver}}']);
   let cgroup = null;
@@ -23,10 +65,14 @@ export async function getDockerMode() {
     const [version, driver] = cgroupInfo.stdout.trim().split('|');
     if (version && driver) cgroup = { version, driver };
   }
-  modeCache = {
-    rootless: /name=rootless/.test(security.stdout || ''),
-    cgroup,
-  };
+
+  let rootless = envBool('PAD_ROOTLESS');
+  if (rootless === null && /name=rootless/.test(security.stdout || '')) rootless = true;
+  if (rootless === null && engine === 'podman') rootless = await podmanCliRootless();
+  if (rootless === null) rootless = await namespaceRootless();
+  if (rootless === null) rootless = false;
+
+  modeCache = { engine, rootless, cgroup };
   return modeCache;
 }
 
@@ -44,12 +90,13 @@ function execDocker(args, timeout = 5000) {
 
 export async function dockerStatus() {
   const result = await execDocker(['image', 'inspect', IMAGE, '--format', '{{.Id}}']);
+  const engine = await detectEngine();
   if (result.error) {
     return {
       ok: false,
-      engine: 'docker',
+      engine,
       image: IMAGE,
-      error: result.stderr.trim() || 'Docker イメージが見つかりません',
+      error: result.stderr.trim() || 'コンテナイメージが見つかりません',
     };
   }
   let mode;
@@ -58,21 +105,25 @@ export async function dockerStatus() {
   } catch (err) {
     return {
       ok: false,
-      engine: 'docker',
+      engine,
       image: IMAGE,
       error: String(err?.message || err),
     };
   }
+  const version = await execDocker(['version', '--format', '{{.Server.Version}}']);
+  const engineVersion = version.error ? null : version.stdout.trim();
   const rootless = mode.rootless;
+  const engineName = mode.engine === 'podman' ? 'Podman' : 'Docker';
   return {
     ok: true,
-    engine: 'docker',
+    engine: mode.engine,
+    engineVersion,
     image: IMAGE,
     id: result.stdout.trim().slice(0, 19),
     rootless,
     cgroup: mode.cgroup,
     isolation: rootless
-      ? 'network=none, read-only rootfs, cap-drop ALL, rootless Docker'
+      ? `network=none, read-only rootfs, cap-drop ALL, rootless ${engineName}`
       : 'network=none, read-only rootfs, cap-drop ALL, unprivileged user',
   };
 }
@@ -91,7 +142,7 @@ export async function cleanupOrphans() {
 }
 
 /**
- * Run a JVM main class inside a locked-down Docker container.
+ * Run a JVM main class inside a locked-down Docker/Podman container.
  * The workspace directory is bind-mounted at /work (rw); the jar is read-only.
  *
  * Returns the same shape as the previous in-process runner:
