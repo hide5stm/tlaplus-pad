@@ -807,6 +807,9 @@ check('ビザンチン将軍の忠実司令官で合意が成立する',
 
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
+const resetBeforeCourse = page.locator('.course-toolbar button', { hasText: '進捗をリセット' });
+if (await resetBeforeCourse.isEnabled()) await resetBeforeCourse.click();
+await page.waitForTimeout(100);
 const courseCards = await page.locator('.course-card').count();
 check('例題コースに教科書例題が並ぶ', courseCards === COURSE.length, `cards=${courseCards}`);
 await page.screenshot({ path: OUT + 'shot-course.png' });
@@ -818,6 +821,31 @@ check('例題コースから読み込んで実行できる',
   /デッドロック/.test(courseResultText) && /DiningPhilosophers\.tla/.test(await page.locator('.pane.left').innerText()),
   courseResultText.split('\n')[0]);
 await page.screenshot({ path: OUT + 'shot-dining-deadlock.png' });
+
+await page.locator('.course-btn').click();
+await page.waitForSelector('.course-modal');
+const progressText = await page.locator('.course-progress-text').innerText();
+const diningState = await page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' }).locator('.course-state').innerText();
+check('期待結果と一致した例題が完了になる', /完了 1 \/ 7/.test(progressText) && /完了/.test(diningState),
+  `${progressText} / ${diningState}`);
+const nextText = await page.locator('.course-next').innerText();
+check('次のおすすめ例題が表示される', /次のおすすめ/.test(nextText) && /状態と不変条件/.test(nextText), nextText.replace(/\n/g, ' | ').slice(0, 100));
+const glossary = page.locator('.course-glossary');
+await glossary.locator('summary').click();
+const glossaryText = await glossary.innerText();
+check('用語ミニ辞典が表示される', /不変条件/.test(glossaryText) && /デッドロック/.test(glossaryText) && /Apalache/.test(glossaryText));
+await page.screenshot({ path: OUT + 'shot-course-progress.png' });
+
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForSelector('.course-btn');
+await page.locator('.course-btn').click();
+await page.waitForSelector('.course-modal');
+const persistedProgress = await page.locator('.course-progress-text').innerText();
+check('例題コースの進捗がリロード後も保持される', /完了 1 \/ 7/.test(persistedProgress), persistedProgress);
+await page.locator('.course-toolbar button', { hasText: '進捗をリセット' }).click();
+const resetProgress = await page.locator('.course-progress-text').innerText();
+check('例題コースの進捗をリセットできる', /完了 0 \/ 7/.test(resetProgress), resetProgress);
+await page.locator('.course-modal .about-close').click();
 
 check('ブラウザコンソールエラーなし', consoleErrors.length === 0 && badResponses.length === 0,
   `${consoleErrors.slice(0, 3).join(' / ')} || HTTP: ${badResponses.slice(0, 3).join(' / ')}`);

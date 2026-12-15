@@ -130,6 +130,34 @@ function templateFor(name) {
   return 'SPECIFICATION Spec\n\n';
 }
 
+const LS_COURSE_PROGRESS = 'tlaplus-studio.course.v1';
+const COURSE_EXPECTED_LABELS = {
+  success: '✓ エラーなし',
+  'invariant-violation': '✕ 不変条件違反',
+  deadlock: '✕ デッドロック',
+};
+
+function courseExpectedLabel(expected) {
+  return COURSE_EXPECTED_LABELS[expected] || expected;
+}
+
+function loadCourseProgress() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_COURSE_PROGRESS) || '{}');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function matchesCourseExpected(result, expected) {
+  const kind = result?.outcome?.kind;
+  if (expected === 'success') return Boolean(result?.ok) && (kind === 'success' || result?.exhaustive === true);
+  if (expected === 'invariant-violation') return kind === 'invariant-violation';
+  if (expected === 'deadlock') return kind === 'deadlock';
+  return false;
+}
+
 const BATCH_PROFILES = [
   { id: 'current', label: '現在の設定' },
   { id: 'simulation', label: 'Simulation 10,000' },
@@ -252,6 +280,7 @@ export default function App() {
   const [showKeybindings, setShowKeybindings] = useState(false);
   const [showBatch, setShowBatch] = useState(false);
   const [showCourse, setShowCourse] = useState(false);
+  const [courseProgress, setCourseProgress] = useState(loadCourseProgress);
   const [batchJobs, setBatchJobs] = useState([]);
   const [batchResults, setBatchResults] = useState({});
   const [batchRunning, setBatchRunning] = useState(false);
@@ -326,7 +355,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.5.0';
+  const studioVersion = versions?.studio || '0.6.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -887,6 +916,27 @@ export default function App() {
         setStatus(ev.ok
           ? { kind: 'ok', message: '検証成功：エラーなし' }
           : { kind: 'error', message: ev.error || '検証失敗' });
+        if (meta.courseKey) {
+          const item = COURSE.find((c) => c.key === meta.courseKey);
+          if (item) {
+            if (matchesCourseExpected(ev, item.expected)) {
+              setCourseProgress((prev) => {
+                const next = {
+                  ...prev,
+                  [item.key]: { completed: true, at: Date.now(), outcome: ev.outcome?.kind || null },
+                };
+                try { localStorage.setItem(LS_COURSE_PROGRESS, JSON.stringify(next)); } catch { /* ignore */ }
+                return next;
+              });
+              setStatus({ kind: 'ok', message: `例題コース ${item.chapter}「${item.title}」を完了しました` });
+            } else {
+              setStatus({
+                kind: ev.ok ? 'idle' : 'error',
+                message: `例題コース: 期待結果（${courseExpectedLabel(item.expected)}）と異なります`,
+              });
+            }
+          }
+        }
 
         const run = {
           id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1003,11 +1053,11 @@ export default function App() {
       cfgFile?.content || DEFAULT_CFG,
       cfgFile?.name || null,
       runOptions(),
-      { label: mainFile.name },
+      { label: mainFile.name, courseKey: sample && SAMPLES[sample] ? sample : undefined },
     );
   }, [running, mainFile, cfgFile, startRun, backend, apalacheLength, workers, timeoutSec, memoryMb, diskMb, mode, depth,
     simulations, dfidDepth, seed, coverageMin, maxSetSize, checkDeadlock,
-    continueOnViolation, diffTrace, dumpGraph]);
+    continueOnViolation, diffTrace, dumpGraph, sample]);
 
   const stop = () => {
     abortRef.current?.();
@@ -1443,8 +1493,14 @@ export default function App() {
       cfg.content,
       cfg.name,
       { ...runOptions(), ...overrides },
-      { label: sampleDef.name },
+      { label: sampleDef.name, courseKey: key },
     );
+  };
+
+  const resetCourseProgress = () => {
+    setCourseProgress({});
+    try { localStorage.removeItem(LS_COURSE_PROGRESS); } catch { /* ignore */ }
+    setStatus({ kind: 'idle', message: '例題コースの進捗をリセットしました' });
   };
 
   const setMainFile = (id) => {
@@ -2202,8 +2258,10 @@ export default function App() {
       {showCourse && (
         <CourseModal
           running={running}
+          progress={courseProgress}
           onLoad={loadCourseExample}
           onRun={runCourseExample}
+          onResetProgress={resetCourseProgress}
           onClose={() => setShowCourse(false)}
         />
       )}
@@ -3063,18 +3121,27 @@ function HistoryPanel({
   );
 }
 
-function CourseModal({ running, onLoad, onRun, onClose }) {
+function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const expectedLabel = {
-    success: '✓ エラーなし',
-    'invariant-violation': '✕ 不変条件違反',
-    deadlock: '✕ デッドロック',
-  };
+  const completedCount = COURSE.filter((item) => progress[item.key]?.completed).length;
+  const nextItem = COURSE.find((item) => !progress[item.key]?.completed);
+  const pct = COURSE.length > 0 ? Math.round((completedCount / COURSE.length) * 100) : 0;
+  const glossary = [
+    ['状態', '変数に具体的な値が入ったスナップショット。TLC は初期状態から遷移をたどります。'],
+    ['不変条件', 'すべての到達可能な状態で常に成り立つべき条件。破れると反例になります。'],
+    ['反例', '不変条件や性質が成り立たない具体的な実行トレース。状態を前後にたどって原因を確認できます。'],
+    ['デッドロック', '実行可能な次の遷移がなく、システムが止まった状態。'],
+    ['全状態探索（BFS）', '到達可能な状態をすべて探索する TLC の既定モード。終了時にエラーがなければ網羅的な結果です。'],
+    ['Simulation', 'ランダムな実行を指定回数サンプリングするモード。全状態を網羅した証明ではありません。'],
+    ['DFS', '指定した深さまで探索するモード。より深い反例を見逃す可能性があります。'],
+    ['Apalache 有界検査', 'SMT ソルバーを使い、指定した計算長までの遷移を検査します。無制限の証明ではありません。'],
+    ['完全性', '結果カードの「全状態探索」は網羅的、「Simulation」「DFS」「Apalache」は条件付きの結果です。'],
+  ];
 
   return (
     <div className="modal-backdrop course-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -3086,29 +3153,72 @@ function CourseModal({ running, onLoad, onRun, onClose }) {
           </div>
           <button className="about-close" onClick={onClose} title="閉じる (Esc)">×</button>
         </div>
-        <div className="course-grid">
-          {COURSE.map((item) => (
-            <div key={item.key} className="course-card">
-              <div className="course-card-head">
-                <span className="course-chapter">{item.chapter}</span>
-                <span className="course-level">{item.level}</span>
-                <span className={`course-expected ${item.expected}`}>{expectedLabel[item.expected] || item.expected}</span>
-              </div>
-              <h3>{item.title}</h3>
-              <p>{item.goal}</p>
-              <div className="course-concepts">
-                {item.concepts.map((c) => <span key={c}>{c}</span>)}
-              </div>
-              <div className="course-actions">
-                <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>
-                <button className="primary" onClick={() => onRun(item.key)} disabled={running}>読み込んで実行</button>
-              </div>
-            </div>
-          ))}
+
+        <div className="course-toolbar">
+          <span className="course-progress-text">完了 {completedCount} / {COURSE.length}</span>
+          <div className="course-progress-bar" aria-label="コース進捗"><i style={{ width: `${pct}%` }} /></div>
+          <div className="spacer" />
+          <button className="tool" onClick={onResetProgress} disabled={running || completedCount === 0}>
+            進捗をリセット
+          </button>
         </div>
+
+        {nextItem ? (
+          <div className="course-next">
+            <span>次のおすすめ</span>
+            <b>{nextItem.chapter} {nextItem.title}</b>
+            <span className="course-next-goal">{nextItem.goal}</span>
+            <div className="spacer" />
+            <button className="tool" onClick={() => onLoad(nextItem.key)} disabled={running}>読み込む</button>
+            <button className="primary" onClick={() => onRun(nextItem.key)} disabled={running}>読み込んで実行</button>
+          </div>
+        ) : (
+          <div className="course-next completed">
+            <b>すべての例題を完了しました</b>
+            <span className="course-next-goal">おめでとうございます。自由に仕様を編集して試してみてください。</span>
+          </div>
+        )}
+
+        <div className="course-grid">
+          {COURSE.map((item) => {
+            const completed = Boolean(progress[item.key]?.completed);
+            return (
+              <div key={item.key} className={`course-card ${completed ? 'completed' : ''}`}>
+                <div className="course-card-head">
+                  <span className="course-chapter">{item.chapter}</span>
+                  <span className="course-level">{item.level}</span>
+                  <span className={`course-expected ${item.expected}`}>{courseExpectedLabel(item.expected)}</span>
+                </div>
+                <h3>{completed && <span className="course-check">✓</span>}{item.title}</h3>
+                <p>{item.goal}</p>
+                <div className="course-concepts">
+                  {item.concepts.map((c) => <span key={c}>{c}</span>)}
+                </div>
+                <div className="course-actions">
+                  <span className={`course-state ${completed ? 'done' : ''}`}>{completed ? '✓ 完了' : '未完了'}</span>
+                  <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>
+                  <button className="primary" onClick={() => onRun(item.key)} disabled={running}>読み込んで実行</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <details className="course-glossary">
+          <summary>用語ミニ辞典</summary>
+          <dl>
+            {glossary.map(([term, desc]) => (
+              <React.Fragment key={term}>
+                <dt>{term}</dt>
+                <dd>{desc}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </details>
+
         <div className="course-note">
           例題はすべて TLC で実行します。「読み込んで実行」は現在のエディタ内容を置き換えて検証します。
-          結果は実行履歴に保存されます。
+          期待される結果と一致すると進捗が保存されます。
         </div>
       </div>
     </div>
@@ -3353,7 +3463,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.5.0';
+  const studio = v?.studio || '0.6.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],
