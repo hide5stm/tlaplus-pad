@@ -173,6 +173,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     mountJar = true,
     env = null,
     tmpfsMb = 128,
+    tmpfsExec = false,
     signal = null,
   } = opts;
 
@@ -193,7 +194,7 @@ export async function runJvm(mainClass, args, opts = {}) {
     '--label', 'tlaplus-pad=1',
     '--network', 'none',
     '--read-only',
-    '--tmpfs', `/tmp:rw,size=${Math.max(64, tmpfsMb)}m`,
+    '--tmpfs', `/tmp:rw,size=${Math.max(64, tmpfsMb)}m${tmpfsExec ? ',exec' : ''}`,
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--memory', `${containerMemory}m`,

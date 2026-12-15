@@ -97,7 +97,7 @@ PlusCal は検証前に TLC 向けと同じく自動で TLA+ へ変換されま�
 TLC と同じ制限で実行されます。
 
 - ネットワーク遮断（`--network none`）
-- 読み取り専用 rootfs + `/tmp` tmpfs
+- 読み取り専用 rootfs + `/tmp` tmpfs（Z3 のネイティブライブラリ展開のため `exec` を許可）
 - `--cap-drop ALL` / `no-new-privileges`
 - メモリ / CPU / PID / ファイルサイズ / ディスク使用量の上限
 - ワークスペースのみ `/work` にマウント

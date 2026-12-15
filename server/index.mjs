@@ -312,6 +312,7 @@ app.post('/api/verify', async (req, res) => {
         command: apalacheArgs,
         mountJar: false,
         tmpfsMb: 256,
+        tmpfsExec: true,
         env: { HOME: '/tmp', TMPDIR: '/tmp', JVM_ARGS: `-Xmx${jvmHeapMb}m` },
         onChild: (c) => { child = c; if (aborted) c.kill(); },
         onLine: (stream, line) => {
