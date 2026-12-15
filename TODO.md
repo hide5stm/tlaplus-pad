@@ -120,6 +120,7 @@
 - [x] bin/tla の Docker / Podman 自動選択
 - [x] 現在の実行環境を rootless Podman へ切り替え、E2E 94 項目成功
 - [x] docs/podman.md に起動・切替・互換性を記載
+- [x] CI に rootless Podman ジョブを追加（smoke + E2E 94 項目）
 - [x] バージョン 0.3.0 / タグ / Release
 
 ## Backlog（GitHub Issues）

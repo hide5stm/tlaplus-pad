@@ -147,7 +147,7 @@ systemctl --user enable --now podman.socket
 npm run podman:up
 ```
 
-Pad コンテナ内の Docker CLI は Docker 互換 API クライアントとして socket-proxy 経由で Podman API に接続します。詳細と切替手順は [`docs/podman.md`](docs/podman.md) を参照してください。
+Pad コンテナ内の Docker CLI は Docker 互換 API クライアントとして socket-proxy 経由で Podman API に接続します。CI でも rootless Podman 上で smoke test と E2E 94 項目を実行しています。詳細と切替手順は [`docs/podman.md`](docs/podman.md) を参照してください。
 
 **注意:** `socket-proxy` は Docker 互換 API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
 
