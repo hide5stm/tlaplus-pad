@@ -38,6 +38,11 @@ const check = (name, ok, extra = '') => {
 await page.goto(APP_URL, { waitUntil: 'networkidle' });
 await page.waitForSelector('.cm-editor', { timeout: 15000 });
 check('エディタが2つ以上表示される', (await page.locator('.cm-editor').count()) >= 2);
+await page.waitForFunction(
+  () => !/接続確認中/.test(document.querySelector('.health')?.textContent || ''),
+  null,
+  { timeout: 20000 },
+);
 const healthText = await page.locator('.health').innerText();
 check('コンテナサンドボックスが有効', /(Docker|Podman) ready/.test(healthText), healthText);
 const healthState = await (await page.request.get(new URL('/api/health', APP_URL).toString())).json();
