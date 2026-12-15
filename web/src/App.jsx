@@ -9,7 +9,7 @@ import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES
 import { cfgLanguage } from './language/cfg.js';
 import { localLint, lineColToOffset } from './analysis.js';
 import { translateWorkspace, lintWorkspace, verify, evaluate } from './api.js';
-import { SAMPLES } from './samples.js';
+import { COURSE, SAMPLES } from './samples.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
@@ -251,6 +251,7 @@ export default function App() {
   const [showCommands, setShowCommands] = useState(false);
   const [showKeybindings, setShowKeybindings] = useState(false);
   const [showBatch, setShowBatch] = useState(false);
+  const [showCourse, setShowCourse] = useState(false);
   const [batchJobs, setBatchJobs] = useState([]);
   const [batchResults, setBatchResults] = useState({});
   const [batchRunning, setBatchRunning] = useState(false);
@@ -325,7 +326,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.4.0';
+  const studioVersion = versions?.studio || '0.5.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -1390,9 +1391,12 @@ export default function App() {
   }, []);
 
   // ---- file operations ----
-  const applySample = (key) => {
+  const applySample = (key, overrides = {}) => {
     const ws = sampleWorkspace(key);
     abortRef.current?.();
+    if (overrides.backend) setBackend(overrides.backend);
+    if (overrides.mode) setMode(overrides.mode);
+    if (overrides.checkDeadlock != null) setCheckDeadlock(overrides.checkDeadlock);
     setSample(key);
     setFiles(ws.files);
     setActiveId(ws.activeId);
@@ -1417,6 +1421,30 @@ export default function App() {
     setBusy(null);
     setAlert(null);
     setStatus({ kind: 'idle', message: `サンプル「${SAMPLES[key].name}」を読み込みました` });
+  };
+
+  const loadCourseExample = (key) => {
+    applySample(key);
+    setShowCourse(false);
+  };
+
+  const runCourseExample = (key) => {
+    if (running) return;
+    const sampleDef = SAMPLES[key];
+    const ws = sampleWorkspace(key);
+    const overrides = { backend: 'tlc', mode: 'bfs', checkDeadlock: true };
+    applySample(key, overrides);
+    const main = ws.files.find((f) => f.id === ws.mainId);
+    const cfg = ws.files.find((f) => f.id === ws.cfgId);
+    setShowCourse(false);
+    startRun(
+      ws.files.map((f) => ({ name: f.name, content: f.content })),
+      main.name,
+      cfg.content,
+      cfg.name,
+      { ...runOptions(), ...overrides },
+      { label: sampleDef.name },
+    );
   };
 
   const setMainFile = (id) => {
@@ -1710,6 +1738,7 @@ export default function App() {
   const paletteCommands = [
     { id: 'run', group: '実行', label: '検証実行', hint: 'Ctrl+Enter', run: onRun, disabled: running },
     { id: 'batch', group: '実行', label: 'バッチ検証を開く', run: openBatch, disabled: running || batchRunning },
+    { id: 'course', group: '学習', label: '例題コースを開く', run: () => setShowCourse(true) },
     { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
     { id: 'lint', group: '実行', label: 'SANY Lint', run: onLint, disabled: !!busy || running },
     { id: 'format-doc', group: '編集', label: 'ドキュメントを整形', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました' }); }) },
@@ -1768,6 +1797,9 @@ export default function App() {
         </div>
 
         <div className="top-actions">
+          <button className="course-btn" onClick={() => setShowCourse(true)} title="教科書レベルの例題コース">
+            ▦ 例題コース
+          </button>
           <label className="select-label">
             <span>サンプル</span>
             <select value={sample} onChange={(e) => applySample(e.target.value)}>
@@ -2167,6 +2199,14 @@ export default function App() {
         </section>
       </main>
 
+      {showCourse && (
+        <CourseModal
+          running={running}
+          onLoad={loadCourseExample}
+          onRun={runCourseExample}
+          onClose={() => setShowCourse(false)}
+        />
+      )}
       {showBatch && (
         <BatchModal
           files={files}
@@ -3023,6 +3063,58 @@ function HistoryPanel({
   );
 }
 
+function CourseModal({ running, onLoad, onRun, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const expectedLabel = {
+    success: '✓ エラーなし',
+    'invariant-violation': '✕ 不変条件違反',
+    deadlock: '✕ デッドロック',
+  };
+
+  return (
+    <div className="modal-backdrop course-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="course-modal" role="dialog" aria-modal="true" aria-label="例題コース">
+        <div className="about-head">
+          <div>
+            <h2>例題コース</h2>
+            <p>TLA+ の教科書例題を読み込んで、結果を確認しながら順番に体験できます</p>
+          </div>
+          <button className="about-close" onClick={onClose} title="閉じる (Esc)">×</button>
+        </div>
+        <div className="course-grid">
+          {COURSE.map((item) => (
+            <div key={item.key} className="course-card">
+              <div className="course-card-head">
+                <span className="course-chapter">{item.chapter}</span>
+                <span className="course-level">{item.level}</span>
+                <span className={`course-expected ${item.expected}`}>{expectedLabel[item.expected] || item.expected}</span>
+              </div>
+              <h3>{item.title}</h3>
+              <p>{item.goal}</p>
+              <div className="course-concepts">
+                {item.concepts.map((c) => <span key={c}>{c}</span>)}
+              </div>
+              <div className="course-actions">
+                <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>
+                <button className="primary" onClick={() => onRun(item.key)} disabled={running}>読み込んで実行</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="course-note">
+          例題はすべて TLC で実行します。「読み込んで実行」は現在のエディタ内容を置き換えて検証します。
+          結果は実行履歴に保存されます。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function BatchModal({ files, jobs, setJobs, results, running, baseOptions, onRun, onCancel, onClose, onShow, onHistory }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !running) onClose(); };
@@ -3261,7 +3353,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.4.0';
+  const studio = v?.studio || '0.5.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],

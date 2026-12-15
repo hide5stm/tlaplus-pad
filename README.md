@@ -20,6 +20,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | **検証バックエンド** | TLC（BFS / Simulation / DFS）と Apalache（有界シンボリック・digest 固定イメージ）。エンジン切替、型診断、ITF 反例トレース |
 | **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize、ディスク上限 |
 | **バッチ検証** | 複数の `.cfg`・検証対象・オプションプロファイルを一括実行し、結果マトリクス表示。各実行は履歴に保存 |
+| **例題コース** | Counter / Peterson / 食事する哲学者（デッドロックと解決）/ ビザンチン将軍（背叛・忠実）を期待結果つきで切り替えて実行 |
 | **大規模モデル** | 実行プリセット（標準 / 大規模 BFS / Simulation / DFS）、heap・timeout・disk 上限、トレース要約、サイジングガイド |
 | **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
 | **状態グラフ** | TLC の DOT 出力を Graphviz（WASM）で SVG 描画 |
@@ -42,6 +43,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docs/large-models.md    # 大規模モデルのサイジングと資源管理
 ├── docs/apalache.md        # Apalache バックエンド
 ├── docs/batch.md           # バッチ検証
+├── docs/course.md          # 例題コース
 ├── docs/tla-tools-source.md # TLA+ Tools の固定ミラーと更新手順
 ├── scripts/
 │   ├── fetch-tla2tools.sh  # 固定ミラー JAR の取得 + SHA-256 検証
@@ -282,7 +284,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.4.0` を常時表示
+- ヘッダーのタイトル横に `v0.5.0` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / コンテナエンジン・イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、コンテナエンジン / イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
@@ -328,7 +330,7 @@ npm run test:web       # run bundle（ハッシュ・比較・インポート）
 npm run test:package   # kill ring のユニットテスト
 ```
 
-Docker または Podman イメージのビルドが必要です（Apalache 検証には `npm run apalache:pull` も必要）。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・Apalache・バッチ検証・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
+Docker または Podman イメージのビルドが必要です（Apalache 検証には `npm run apalache:pull` も必要）。Playwright + システム Chrome で、補完・Lint・検証・反例・複数モジュール・スコープ考慮の定義ジャンプ・参照・アウトライン検索・コマンドパレット・整形・キーバインド変更・Apalache・バッチ検証・例題コース・トレース探索・cfg フォーム・TLC オプション・大規模実行プリセット・カバレッジ・式の評価・状態グラフ・ZIP 入出力・リネーム・未解決モジュール・実行履歴・フォントサイズ・Emacs キーバインド・バージョン表示・永続化を確認します。Chrome の場所は `CHROME_PATH` で指定できます。
 
 ## 大規模モデル
 
@@ -346,6 +348,21 @@ Pad の API（heap 4GB / timeout 1800s / disk 4GB）経由でも約 8.9 秒で�
 
 ホストのサイジング、上限環境変数、専用ボリューム、トレース要約の詳細は
 [`docs/large-models.md`](docs/large-models.md) を参照してください。
+
+## 例題コース
+
+ヘッダーの **▦ 例題コース** から、教科書レベルの 7 例題を読み込んで実行できます。
+
+1. 状態と不変条件
+2. 反例を読む
+3. 相互排他（Peterson）
+4. 食事する哲学者：デッドロック
+5. 食事する哲学者：解決（資源順序）
+6. ビザンチン将軍：背叛司令官
+7. ビザンチン将軍：忠実司令官
+
+各カードに「期待される結果」（エラーなし / 不変条件違反 / デッドロック）と学習トピックを表示します。
+詳細は [`docs/course.md`](docs/course.md) を参照してください。
 
 ## 注意事項
 

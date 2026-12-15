@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core';
 import { zipSync, strToU8 } from 'fflate';
 import fs from 'node:fs/promises';
+import { COURSE, SAMPLES } from '../src/samples.js';
 
 const OUT = new URL('./', import.meta.url).pathname;
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:5173/';
@@ -764,6 +765,59 @@ await page.getByRole('button', { name: /履歴/ }).click();
 await page.waitForTimeout(700);
 const historyAfterReload = await page.locator('.history-item').count();
 check('リロード後も実行履歴が保持される', historyAfterReload >= 4, `runs=${historyAfterReload}`);
+
+// --- 11. textbook example course -----------------------------------------
+async function verifySample(key) {
+  const sample = SAMPLES[key];
+  const files = [
+    { name: sample.specName, content: sample.spec },
+    { name: sample.cfgName, content: sample.cfg },
+  ];
+  const res = await page.request.post(new URL('/api/verify', APP_URL).toString(), {
+    data: {
+      files,
+      main: sample.specName,
+      cfg: sample.cfg,
+      options: { backend: 'tlc', mode: 'bfs', workers: 2, timeoutSec: 60, memoryMb: 1024, diskMb: 1024, checkDeadlock: true },
+    },
+  });
+  const text = await res.text();
+  const events = text.split('\n\n').filter(Boolean)
+    .map((b) => { try { return JSON.parse(b.replace(/^data: /, '')); } catch { return null; } })
+    .filter(Boolean);
+  return events.find((e) => e.type === 'result');
+}
+
+const diningDeadlock = await verifySample('dining-deadlock');
+check('食事する哲学者のデッドロック例題を検出する',
+  diningDeadlock?.ok === false && diningDeadlock?.outcome?.kind === 'deadlock',
+  diningDeadlock?.outcome?.kind);
+const diningSafe = await verifySample('dining-safe');
+check('順序付けした食事する哲学者はデッドロックしない',
+  diningSafe?.ok === true && diningSafe?.outcome?.kind === 'success',
+  diningSafe?.outcome?.kind);
+const byzantineBug = await verifySample('byzantine-bug');
+check('ビザンチン将軍の背叛司令官で合意違反を検出する',
+  byzantineBug?.ok === false && byzantineBug?.outcome?.kind === 'invariant-violation',
+  byzantineBug?.outcome?.kind);
+const byzantineOk = await verifySample('byzantine-ok');
+check('ビザンチン将軍の忠実司令官で合意が成立する',
+  byzantineOk?.ok === true && byzantineOk?.outcome?.kind === 'success',
+  byzantineOk?.outcome?.kind);
+
+await page.locator('.course-btn').click();
+await page.waitForSelector('.course-modal');
+const courseCards = await page.locator('.course-card').count();
+check('例題コースに教科書例題が並ぶ', courseCards === COURSE.length, `cards=${courseCards}`);
+await page.screenshot({ path: OUT + 'shot-course.png' });
+const diningCard = page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' });
+await diningCard.locator('.course-actions .primary').click();
+await page.waitForSelector('.result-card.error .rc-outcome.deadlock', { timeout: 60000 });
+const courseResultText = await page.locator('.result-card').innerText();
+check('例題コースから読み込んで実行できる',
+  /デッドロック/.test(courseResultText) && /DiningPhilosophers\.tla/.test(await page.locator('.pane.left').innerText()),
+  courseResultText.split('\n')[0]);
+await page.screenshot({ path: OUT + 'shot-dining-deadlock.png' });
 
 check('ブラウザコンソールエラーなし', consoleErrors.length === 0 && badResponses.length === 0,
   `${consoleErrors.slice(0, 3).join(' / ')} || HTTP: ${badResponses.slice(0, 3).join(' / ')}`);
