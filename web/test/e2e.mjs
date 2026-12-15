@@ -847,6 +847,70 @@ const resetProgress = await page.locator('.course-progress-text').innerText();
 check('例題コースの進捗をリセットできる', /完了 0 \/ 7/.test(resetProgress), resetProgress);
 await page.locator('.course-modal .about-close').click();
 
+// --- 12. REPL / TLC debugger / LaTeX export --------------------------------
+await page.getByRole('button', { name: 'REPL', exact: true }).click();
+await page.waitForSelector('.repl-modal');
+await page.waitForFunction(
+  () => (document.querySelector('.repl-output')?.textContent || '').includes('[0m(tla+)') || (document.querySelector('.repl-output')?.textContent || '').includes('(tla+)'),
+  null,
+  { timeout: 30000 },
+);
+check('TLA+ REPL が起動する', /接続中/.test(await page.locator('.repl-badge').innerText()));
+await page.locator('.repl-form input').fill('123456789 + 1');
+await page.keyboard.press('Enter');
+await page.waitForFunction(
+  () => (document.querySelector('.repl-output')?.textContent || '').includes('123456790'),
+  null,
+  { timeout: 15000 },
+);
+check('REPL で TLA+ 定数式を評価できる', /123456790/.test(await page.locator('.repl-output').innerText()));
+await page.screenshot({ path: OUT + 'shot-repl.png' });
+await page.locator('.repl-modal .about-close').click();
+await page.waitForSelector('.repl-modal', { state: 'detached' });
+
+const texDownloadPromise = page.waitForEvent('download');
+await page.getByRole('button', { name: 'TeX', exact: true }).click();
+const texDownload = await texDownloadPromise;
+const texPath = await texDownload.path();
+const texContent = await fs.readFile(texPath, 'utf8');
+check('LaTeX (.tex) をエクスポートできる',
+  /^DiningPhilosophers\.tex$/.test(texDownload.suggestedFilename()) && /\\documentclass/.test(texContent),
+  `${texDownload.suggestedFilename()} ${texContent.length} bytes`);
+
+// Use a small spec without ASSUME so the first debugger stop exposes State/Trace.
+const debugTla = `---- MODULE DebugSpec ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\nInv == x <= 10\n====\n`;
+await page.locator('input[type=file]').first().setInputFiles([
+  { name: 'DebugSpec.tla', mimeType: 'text/plain', buffer: Buffer.from(debugTla) },
+  { name: 'DebugSpec.cfg', mimeType: 'text/plain', buffer: Buffer.from('INIT Init\nNEXT Next\nINVARIANT Inv\n') },
+]);
+await page.waitForTimeout(700);
+await fileRow('DebugSpec.tla').hover();
+await fileRow('DebugSpec.tla').locator('button[title="検証対象にする"]').click();
+await fileRow('DebugSpec.cfg').hover();
+await fileRow('DebugSpec.cfg').locator('button[title="使用する設定にする"]').click();
+
+await page.getByRole('button', { name: 'デバッグ', exact: true }).click();
+await page.waitForSelector('.debug-modal');
+await page.waitForSelector('.debug-location', { timeout: 60000 });
+await page.waitForFunction(
+  () => document.querySelectorAll('.debug-scope').length >= 2,
+  null,
+  { timeout: 15000 },
+);
+const debugText = await page.locator('.debug-modal').innerText();
+check('TLC デバッガーが状態と変数を表示する',
+  /State/.test(debugText) && /Trace/.test(debugText) && /DebugSpec\.tla/.test(await page.locator('.debug-location').innerText()),
+  (await page.locator('.debug-location').innerText()).replace(/\n/g, ' | ').slice(0, 120));
+await page.screenshot({ path: OUT + 'shot-debugger.png' });
+await page.locator('.debug-toolbar button', { hasText: '次へ' }).click();
+await page.waitForTimeout(1200);
+const debugStatus = await page.locator('.debug-status').innerText();
+check('TLC デバッガーでステップ実行できる',
+  /停止中|終了/.test(debugStatus) && (await page.locator('.debug-error').count()) === 0,
+  debugStatus);
+await page.locator('.debug-modal .about-close').click();
+await page.waitForSelector('.debug-modal', { state: 'detached' });
+
 check('ブラウザコンソールエラーなし', consoleErrors.length === 0 && badResponses.length === 0,
   `${consoleErrors.slice(0, 3).join(' / ')} || HTTP: ${badResponses.slice(0, 3).join(' / ')}`);
 

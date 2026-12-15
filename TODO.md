@@ -156,6 +156,18 @@
 - [x] E2E 113 項目で進捗・永続化・リセットを検証
 - [x] バージョン 0.6.0 / タグ / Release
 
+## v0.7.0（対応済み）
+
+- [x] TLC デバッガー（DAP クライアント・Unix socket ブリッジ・`--network none` 維持）
+- [x] デバッガー UI（続行 / 次へ / ステップイン / ステップアウト / 変数スコープ / 出力 / 位置表示）
+- [x] TLA+ REPL（`tlc2.REPL` セッション・対話入力・出力表示・終了）
+- [x] LaTeX エクスポート（`tla2tex.TLA`・`.tex` ダウンロード・TeX 未導入時の警告）
+- [x] サンドボックスイメージに netcat-openbsd を追加し、ライセンス表示を更新
+- [x] `/api/repl/*` / `/api/debug/*` / `/api/export-latex` と UI ツールバー・コマンドパレット
+- [x] E2E 118 項目で REPL・デバッガー・LaTeX エクスポートを検証
+- [x] docs/tools.md を追加
+- [x] バージョン 0.7.0 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

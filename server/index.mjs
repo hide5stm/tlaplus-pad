@@ -18,6 +18,8 @@ import { mapCoverageText } from './line-map.js';
 import { runSucceeded } from './run-status.mjs';
 import { hostnameOf } from './host.mjs';
 import { requestAbortSignal } from './request-signal.mjs';
+import { createReplSession } from './repl.mjs';
+import { createDebugSession } from './debug.mjs';
 import { evaluateExpression } from './eval.mjs';
 import {
   DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
@@ -64,6 +66,13 @@ function sendSlotError(res, err) {
   res.status(status).json({ ok: false, error: err.message });
 }
 const VERSIONS = await readVersions();
+const replSessions = new Map();
+const debugSessions = new Map();
+
+function randomSessionId(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 
 app.get('/api/health', async (_req, res) => {
   const docker = await dockerStatus();
@@ -497,6 +506,216 @@ app.post('/api/verify', async (req, res) => {
   }
 });
 
+/**
+ * POST /api/repl/start
+ */
+app.post('/api/repl/start', async (req, res) => {
+  if (replSessions.size >= 2) {
+    return res.status(429).json({ ok: false, error: '同時に開ける REPL は 2 セッションまでです' });
+  }
+  const options = normalizeOptions(req.body?.options || {});
+  let dir;
+  try {
+    const docker = await dockerStatus();
+    if (!docker.ok) {
+      return res.status(503).json({ ok: false, error: `コンテナサンドボックスを利用できません: ${docker.error}` });
+    }
+    dir = await makeRunDir();
+    const session = await createReplSession({
+      runDir: dir,
+      memoryMb: Math.min(options.memoryMb, 1024),
+      maxDiskMb: Math.min(options.diskMb, 512),
+    });
+    const id = randomSessionId('repl');
+    session.id = id;
+    session.maxTimer = setTimeout(() => {
+      if (replSessions.get(id)?.session === session) {
+        session.close();
+        replSessions.delete(id);
+      }
+    }, 30 * 60 * 1000);
+    session.maxTimer.unref?.();
+    replSessions.set(id, { session });
+    res.json({ ok: true, sessionId: id });
+  } catch (err) {
+    if (dir) await removeRunDir(dir).catch(() => {});
+    res.status(500).json({ ok: false, error: describeError(err) });
+  }
+});
+
+app.get('/api/repl/poll', (req, res) => {
+  const entry = replSessions.get(String(req.query.sessionId || ''));
+  if (!entry) return res.status(404).json({ ok: false, error: 'REPL セッションが見つかりません' });
+  const session = entry.session;
+  res.json({ ok: true, alive: session.alive, exitCode: session.exitCode, output: session.output });
+});
+
+app.post('/api/repl/input', (req, res) => {
+  const entry = replSessions.get(String(req.body?.sessionId || ''));
+  if (!entry) return res.status(404).json({ ok: false, error: 'REPL セッションが見つかりません' });
+  const input = typeof req.body?.input === 'string' ? req.body.input : '';
+  if (!input.trim()) return res.status(400).json({ ok: false, error: '式を入力してください' });
+  if (input.length > 20_000) return res.status(400).json({ ok: false, error: '入力が長すぎます（上限 20,000 文字）' });
+  const session = entry.session;
+  if (!session.write(input)) return res.status(410).json({ ok: false, error: 'REPL は終了しています' });
+  res.json({ ok: true });
+});
+
+app.post('/api/repl/close', async (req, res) => {
+  const id = String(req.body?.sessionId || '');
+  const entry = replSessions.get(id);
+  if (!entry) return res.json({ ok: true });
+  replSessions.delete(id);
+  clearTimeout(entry.session.maxTimer);
+  await entry.session.close().catch(() => {});
+  res.json({ ok: true });
+});
+
+/**
+ * POST /api/debug/start  { files, main, cfg, options }
+ */
+app.post('/api/debug/start', async (req, res) => {
+  if (debugSessions.size >= 2) {
+    return res.status(429).json({ ok: false, error: '同時に開けるデバッグセッションは 2 件までです' });
+  }
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  const options = normalizeOptions(req.body?.options || {});
+  let dir;
+  try {
+    const docker = await dockerStatus();
+    if (!docker.ok) {
+      return res.status(503).json({ ok: false, error: `コンテナサンドボックスを利用できません: ${docker.error}` });
+    }
+    dir = await makeRunDir();
+    await writeTlaFiles(dir, ws.files);
+    const { diagnostics } = await translateAll(dir, ws.files, ws.tlaNames);
+    if (diagnostics.length > 0) {
+      await removeRunDir(dir);
+      dir = null;
+      return res.status(400).json({
+        ok: false, error: 'PlusCal の変換に失敗しました', diagnostics,
+      });
+    }
+    await fs.writeFile(path.join(dir, 'model.cfg'), ws.cfg || DEFAULT_CFG, 'utf8');
+    const session = await createDebugSession({
+      runDir: dir,
+      specName: ws.main,
+      cfgName: 'model.cfg',
+      memoryMb: options.memoryMb,
+      maxDiskMb: options.diskMb,
+    });
+    dir = null; // owned by the session
+    const id = randomSessionId('debug');
+    session.id = id;
+    session.maxTimer = setTimeout(() => {
+      if (debugSessions.get(id)?.session === session) {
+        session.close();
+        debugSessions.delete(id);
+      }
+    }, 30 * 60 * 1000);
+    session.maxTimer.unref?.();
+    debugSessions.set(id, { session });
+    res.json({ ok: true, sessionId: id, main: ws.main });
+  } catch (err) {
+    if (dir) await removeRunDir(dir).catch(() => {});
+    if (!res.headersSent) res.status(500).json({ ok: false, error: describeError(err) });
+  }
+});
+
+app.get('/api/debug/state', (req, res) => {
+  const entry = debugSessions.get(String(req.query.sessionId || ''));
+  if (!entry) return res.status(404).json({ ok: false, error: 'デバッグセッションが見つかりません' });
+  const session = entry.session;
+  const since = Number(req.query.since);
+  if (Number.isFinite(since) && since === session.revision) {
+    return res.json({ ok: true, unchanged: true, revision: session.revision });
+  }
+  res.json(session.publicState());
+});
+
+app.post('/api/debug/command', async (req, res) => {
+  const id = String(req.body?.sessionId || '');
+  const entry = debugSessions.get(id);
+  if (!entry) return res.status(404).json({ ok: false, error: 'デバッグセッションが見つかりません' });
+  const action = String(req.body?.action || '');
+  if (action === 'close') {
+    debugSessions.delete(id);
+    clearTimeout(entry.session.maxTimer);
+    await entry.session.close().catch(() => {});
+    return res.json({ ok: true });
+  }
+  try {
+    const state = await entry.session.runCommand(action);
+    res.json(state);
+  } catch (err) {
+    res.status(409).json({ ok: false, error: String(err?.message || err) });
+  }
+});
+
+/**
+ * POST /api/export-latex  { files, main }
+ * Runs tla2tex in the sandbox and returns the generated .tex source.
+ * The default JRE image has no TeX engine, so PDF compilation is optional.
+ */
+app.post('/api/export-latex', async (req, res) => {
+  let ws;
+  try {
+    ws = collectWorkspace(req.body);
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: String(err?.message || err) });
+  }
+  const slot = await acquireSlot(req, res);
+  if (slot.error) return sendSlotError(res, slot.error);
+  const { release, cleanup } = slot;
+  let dir;
+  try {
+    dir = await makeRunDir();
+    await writeTlaFiles(dir, ws.files);
+    const outBase = path.basename(ws.main, '.tla');
+    const result = await runJvm('tla2tex.TLA', ['-out', outBase, ws.main], {
+      runDir: dir,
+      timeoutMs: 60_000,
+      maxOutput: LIMITS.outputMb * 1024 * 1024,
+      memoryMb: 1024,
+      workers: 1,
+      maxDiskMb: Math.min(LIMITS.defaultDiskMb, 512),
+    });
+    const texPath = path.join(dir, `${outBase}.tex`);
+    let tex = null;
+    try { tex = await fs.readFile(texPath, 'utf8'); } catch { tex = null; }
+    if (!tex) {
+      const output = `${result.stdout}\n${result.stderr}`;
+      return res.status(422).json({
+        ok: false,
+        error: result.timedOut ? 'LaTeX 変換がタイムアウトしました' : 'LaTeX ファイルを生成できませんでした',
+        output: tail(output, 40),
+      });
+    }
+    const output = `${result.stdout}\n${result.stderr}`;
+    const latexMissing = /Cannot run program "latex"|latex .*produced the following error/i.test(output);
+    const failed = latexMissing || result.code !== 0 || result.timedOut || result.overflow || result.diskExceeded;
+    res.json({
+      ok: true,
+      filename: `${outBase}.tex`,
+      tex,
+      pdf: false,
+      warning: failed
+        ? 'TeX エンジンがイメージに含まれないため .tex のみ生成しました。PDF 化するには TeX Live などでコンパイルしてください。'
+        : null,
+      output: tail(`${result.stdout}\n${result.stderr}`, 12),
+    });
+  } catch (err) {
+    if (!res.headersSent && !res.writableEnded) res.status(500).json({ ok: false, error: describeError(err) });
+  } finally {
+    try { if (dir) await removeRunDir(dir); } finally { release(); cleanup(); }
+  }
+});
+
 function describeError(err) {
   const message = String(err?.message || err);
   if (/docker|podman|container/i.test(message) || /ENOENT/.test(message)) {
@@ -530,6 +749,14 @@ if (!sandbox.ok) {
 
 const shutdown = async (signal) => {
   console.log(`[shutdown] ${signal}: stopping sandbox containers...`);
+  for (const entry of replSessions.values()) {
+    clearTimeout(entry.session.maxTimer);
+    await entry.session.close().catch(() => {});
+  }
+  for (const entry of debugSessions.values()) {
+    clearTimeout(entry.session.maxTimer);
+    await entry.session.close().catch(() => {});
+  }
   try {
     await cleanupOrphans();
   } catch {

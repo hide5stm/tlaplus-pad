@@ -8,7 +8,7 @@ import {
 import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
 import { localLint, lineColToOffset } from './analysis.js';
-import { translateWorkspace, lintWorkspace, verify, evaluate } from './api.js';
+import { translateWorkspace, lintWorkspace, verify, evaluate, exportLatex } from './api.js';
 import { COURSE, SAMPLES } from './samples.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
@@ -280,6 +280,8 @@ export default function App() {
   const [showKeybindings, setShowKeybindings] = useState(false);
   const [showBatch, setShowBatch] = useState(false);
   const [showCourse, setShowCourse] = useState(false);
+  const [showRepl, setShowRepl] = useState(false);
+  const [showDebug, setShowDebug] = useState(false);
   const [courseProgress, setCourseProgress] = useState(loadCourseProgress);
   const [batchJobs, setBatchJobs] = useState([]);
   const [batchResults, setBatchResults] = useState({});
@@ -355,7 +357,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.6.0';
+  const studioVersion = versions?.studio || '0.7.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -1782,6 +1784,33 @@ export default function App() {
     }
   };
 
+  const exportLatexFile = async () => {
+    if (busy || running) return;
+    if (!mainFile) {
+      setAlert('検証対象の .tla ファイルがありません');
+      return;
+    }
+    setBusy('latex');
+    setAlert(null);
+    setStatus({ kind: 'run', message: 'LaTeX 変換中…' });
+    try {
+      const res = await exportLatex({ files: workspacePayload(), main: mainFile.name });
+      downloadBlob(res.filename || `${mainFile.name.replace(/\.tla$/i, '')}.tex`,
+        new Blob([res.tex], { type: 'text/x-tex;charset=utf-8' }));
+      setStatus({
+        kind: 'ok',
+        message: res.warning
+          ? 'LaTeX (.tex) をエクスポートしました（PDF 化には TeX 環境が必要）'
+          : 'LaTeX (.tex) をエクスポートしました',
+      });
+    } catch (err) {
+      setAlert(String(err?.message || err));
+      setStatus({ kind: 'error', message: 'LaTeX 変換に失敗しました' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const withActiveEditor = (fn) => {
     const view = activeEditorView();
     if (!view) {
@@ -1795,6 +1824,8 @@ export default function App() {
     { id: 'run', group: '実行', label: '検証実行', hint: 'Ctrl+Enter', run: onRun, disabled: running },
     { id: 'batch', group: '実行', label: 'バッチ検証を開く', run: openBatch, disabled: running || batchRunning },
     { id: 'course', group: '学習', label: '例題コースを開く', run: () => setShowCourse(true) },
+    { id: 'debug', group: '実行', label: 'TLC デバッガーを開く', run: () => setShowDebug(true), disabled: running || batchRunning },
+    { id: 'repl', group: '実行', label: 'TLA+ REPL を開く', run: () => setShowRepl(true) },
     { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
     { id: 'lint', group: '実行', label: 'SANY Lint', run: onLint, disabled: !!busy || running },
     { id: 'format-doc', group: '編集', label: 'ドキュメントを整形', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました' }); }) },
@@ -1817,6 +1848,7 @@ export default function App() {
     { id: 'diagnostics', group: '表示', label: '診断を開く', run: () => setRightTab('diagnostics') },
     { id: 'export-file', group: 'ファイル', label: '現在のファイルをエクスポート', run: () => exportFile(activeId) },
     { id: 'export-zip', group: 'ファイル', label: 'ワークスペースを ZIP エクスポート', run: exportZip },
+    { id: 'export-latex', group: 'ファイル', label: 'LaTeX (.tex) をエクスポート', run: exportLatexFile, disabled: !!busy || running },
     { id: 'copy-translated', group: 'ファイル', label: '生成 TLA+ をコピー', run: copyTranslated, disabled: !translated },
     { id: 'options', group: '設定', label: 'TLC オプションを開く', run: () => setShowOptions(true) },
     { id: 'keybindings', group: '設定', label: 'キーバインド設定を開く', run: () => setShowKeybindings(true) },
@@ -1916,6 +1948,15 @@ export default function App() {
         </button>
         <button className="tool" onClick={() => setShowCommands(true)} title={`コマンドパレット (${formatKeySpec(keybindings.palette)})`}>
           ⌘ コマンド
+        </button>
+        <button className="tool" onClick={() => setShowDebug(true)} disabled={running || batchRunning} title="TLC デバッガーで状態をステップ実行">
+          デバッグ
+        </button>
+        <button className="tool" onClick={() => setShowRepl(true)} title="TLA+ 定数式を REPL で評価">
+          REPL
+        </button>
+        <button className="tool" onClick={exportLatexFile} disabled={!!busy || running} title="検証対象モジュールを LaTeX (.tex) でエクスポート">
+          TeX
         </button>
         <div className={`run-status ${status.kind}`} title={status.message}>
           <i /> <span>{status.message}</span>
@@ -2255,6 +2296,20 @@ export default function App() {
         </section>
       </main>
 
+      {showRepl && (
+        <ReplModal options={runOptions()} onClose={() => setShowRepl(false)} />
+      )}
+      {showDebug && (
+        <DebuggerModal
+          payload={{
+            files: files.map((f) => ({ name: f.name, content: f.content })),
+            main: mainFile?.name,
+            cfg: cfgFile?.content || DEFAULT_CFG,
+            options: runOptions(),
+          }}
+          onClose={() => setShowDebug(false)}
+        />
+      )}
       {showCourse && (
         <CourseModal
           running={running}
@@ -3121,6 +3176,372 @@ function HistoryPanel({
   );
 }
 
+function ReplModal({ options, onClose }) {
+  const [sessionId, setSessionId] = useState(null);
+  const [output, setOutput] = useState('');
+  const [input, setInput] = useState('');
+  const [alive, setAlive] = useState(true);
+  const [starting, setStarting] = useState(true);
+  const [error, setError] = useState('');
+  const sessionRef = useRef(null);
+  const outputRef = useRef(null);
+  const inputRef = useRef(null);
+
+  const closeSession = async () => {
+    const id = sessionRef.current;
+    sessionRef.current = null;
+    if (id) {
+      try {
+        await fetch('/api/repl/close', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: id }),
+          keepalive: true,
+        });
+      } catch { /* ignore */ }
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/repl/start', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ options }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (cancelled) {
+          fetch('/api/repl/close', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId: data.sessionId }),
+            keepalive: true,
+          }).catch(() => {});
+          return;
+        }
+        sessionRef.current = data.sessionId;
+        setSessionId(data.sessionId);
+        setStarting(false);
+        requestAnimationFrame(() => inputRef.current?.focus());
+      } catch (err) {
+        if (!cancelled) {
+          setError(String(err?.message || err));
+          setStarting(false);
+          setAlive(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      const id = sessionRef.current;
+      sessionRef.current = null;
+      if (id) {
+        fetch('/api/repl/close', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: id }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/repl/poll?sessionId=${encodeURIComponent(sessionId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!stopped && data.ok) {
+          setOutput(data.output || '');
+          setAlive(Boolean(data.alive));
+        }
+      } catch { /* retry */ }
+    };
+    poll();
+    const timer = setInterval(poll, 350);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (outputRef.current) outputRef.current.scrollTop = outputRef.current.scrollHeight;
+  }, [output]);
+
+  const send = async (value) => {
+    const text = value ?? input;
+    if (!sessionId || !alive || !text.trim()) return;
+    setError('');
+    try {
+      const res = await fetch('/api/repl/input', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, input: text }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (value == null) setInput('');
+    } catch (err) {
+      setError(String(err?.message || err));
+    }
+  };
+
+  return (
+    <div className="modal-backdrop repl-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSession(); }}>
+      <div className="repl-modal" role="dialog" aria-modal="true" aria-label="TLA+ REPL">
+        <div className="about-head">
+          <div>
+            <h2>TLA+ REPL</h2>
+            <p>定数レベルの TLA+ 式を対話的に評価します（現在の仕様は読み込みません）</p>
+          </div>
+          <button className="about-close" onClick={closeSession} title="閉じる">×</button>
+        </div>
+        <div className="repl-status">
+          <span className={`repl-badge ${starting ? 'starting' : alive ? 'alive' : 'ended'}`}>
+            {starting ? '起動中…' : alive ? '接続中' : '終了'}
+          </span>
+          <span className="repl-hint">式を入力して Enter で評価</span>
+        </div>
+        {error && <div className="repl-error">{error}</div>}
+        <pre className="repl-output" ref={outputRef}>{output || (starting ? 'REPL を起動しています…' : '')}</pre>
+        <form className="repl-form" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+          <span className="repl-prompt">(tla+)</span>
+          <input
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="例: 1 + 2  /  {1, 2} \cup {3}"
+            disabled={!alive || starting}
+            aria-label="REPL 入力"
+          />
+          <button className="primary" type="submit" disabled={!alive || starting || !input.trim()}>実行</button>
+        </form>
+        <div className="repl-examples">
+          <span>例:</span>
+          {['1 + 2', '2 * (3 + 4)', '\A x \in {1, 2} : x > 0'].map((expr) => (
+            <button key={expr} className="tool" onClick={() => send(expr)} disabled={!alive || starting}>{expr}</button>
+          ))}
+        </div>
+        <div className="repl-note">計算結果は TLC の REPL が返します。終了は右上の × または背景クリックで行います。</div>
+      </div>
+    </div>
+  );
+}
+
+function DebuggerModal({ payload, onClose }) {
+  const [sessionId, setSessionId] = useState(null);
+  const [stateData, setStateData] = useState(null);
+  const [starting, setStarting] = useState(true);
+  const [error, setError] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const sessionRef = useRef(null);
+  const sinceRef = useRef(-1);
+  const pollBusyRef = useRef(false);
+  const outputRef = useRef(null);
+
+  const closeSession = async () => {
+    const id = sessionRef.current;
+    sessionRef.current = null;
+    if (id) {
+      try {
+        await fetch('/api/debug/command', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: id, action: 'close' }),
+          keepalive: true,
+        });
+      } catch { /* ignore */ }
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!payload?.main) throw new Error('検証対象の .tla ファイルがありません');
+        const res = await fetch('/api/debug/start', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (cancelled) {
+          fetch('/api/debug/command', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId: data.sessionId, action: 'close' }),
+            keepalive: true,
+          }).catch(() => {});
+          return;
+        }
+        sessionRef.current = data.sessionId;
+        setSessionId(data.sessionId);
+        setStarting(false);
+      } catch (err) {
+        if (!cancelled) {
+          setError(String(err?.message || err));
+          setStarting(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      const id = sessionRef.current;
+      sessionRef.current = null;
+      if (id) {
+        fetch('/api/debug/command', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId: id, action: 'close' }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    let stopped = false;
+    const poll = async () => {
+      if (pollBusyRef.current) return;
+      pollBusyRef.current = true;
+      try {
+        const res = await fetch(`/api/debug/state?sessionId=${encodeURIComponent(sessionId)}&since=${sinceRef.current}`);
+        if (res.status === 404) {
+          stopped = true;
+          setStateData((prev) => ({ ...(prev || {}), alive: false, terminated: true, stopped: false }));
+          return;
+        }
+        const data = await res.json();
+        if (!stopped && data.ok && !data.unchanged) {
+          sinceRef.current = data.revision;
+          setStateData(data);
+        }
+      } catch { /* retry */ }
+      finally { pollBusyRef.current = false; }
+    };
+    poll();
+    const timer = setInterval(poll, 300);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (outputRef.current) outputRef.current.scrollTop = outputRef.current.scrollHeight;
+  }, [stateData?.output]);
+
+  const runAction = async (action) => {
+    if (!sessionId || actionBusy) return;
+    if (action === 'close') { await closeSession(); return; }
+    setActionBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/debug/command', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      sinceRef.current = data.revision ?? sinceRef.current;
+      setStateData((prev) => ({ ...(prev || {}), ...data }));
+    } catch (err) {
+      setError(String(err?.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const statusText = starting
+    ? '起動中…'
+    : error && !stateData
+      ? '起動失敗'
+      : !stateData
+        ? '接続中…'
+        : (stateData.terminated || !stateData.alive)
+          ? '終了'
+          : stateData.stopped ? '停止中' : '実行中';
+  const canStep = Boolean(stateData?.alive && stateData?.stopped);
+  const location = stateData?.location;
+
+  return (
+    <div className="modal-backdrop debug-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSession(); }}>
+      <div className="debug-modal" role="dialog" aria-modal="true" aria-label="TLC デバッガー">
+        <div className="about-head">
+          <div>
+            <h2>TLC デバッガー</h2>
+            <p>状態空間探索を一時停止し、状態変数とトレースを確認しながらステップ実行します</p>
+          </div>
+          <button className="about-close" onClick={closeSession} title="終了">×</button>
+        </div>
+
+        <div className="debug-toolbar">
+          <span className={`debug-status ${stateData?.terminated || (error && !stateData) ? 'ended' : canStep ? 'stopped' : 'running'}`}>
+            {statusText}
+          </span>
+          <button className="tool" onClick={() => runAction('continue')} disabled={!canStep || actionBusy} title="次の停止点まで実行">続行</button>
+          <button className="tool" onClick={() => runAction('next')} disabled={!canStep || actionBusy} title="次の状態へステップ">次へ</button>
+          <button className="tool" onClick={() => runAction('stepIn')} disabled={!canStep || actionBusy} title="式の内部へステップイン">ステップイン</button>
+          <button className="tool" onClick={() => runAction('stepOut')} disabled={!canStep || actionBusy} title="現在の式からステップアウト">ステップアウト</button>
+          <div className="spacer" />
+          <button className="danger" onClick={closeSession}>終了</button>
+        </div>
+
+        {error && <div className="debug-error">{error}</div>}
+        {starting && <div className="debug-loading">TLC をデバッグモードで起動しています…</div>}
+
+        {location && (
+          <div className="debug-location">
+            <span className="debug-location-label">現在位置</span>
+            <b>{location.file || '—'}</b>
+            <span>L{location.line ?? '—'}:{location.column ?? '—'}</span>
+            <span className="debug-frame-name">{location.name}</span>
+          </div>
+        )}
+
+        <div className="debug-body">
+          <div className="debug-vars-pane">
+            {(stateData?.scopes || []).length === 0 ? (
+              <div className="debug-empty">{starting ? 'デバッガー起動中…' : '状態情報を取得するとここに表示されます'}</div>
+            ) : (
+              stateData.scopes.map((scope) => (
+                <details key={scope.name} className="debug-scope" open={scope.name !== 'Constants'}>
+                  <summary>{scope.name}<span>{scope.variables.length}</span></summary>
+                  <div className="debug-vars">
+                    {scope.variables.map((v, i) => (
+                      <div key={`${v.name}-${i}`} className="debug-var">
+                        <span className="debug-var-name">{v.name}</span>
+                        <span className="debug-var-value">{v.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ))
+            )}
+          </div>
+          <div className="debug-output-pane">
+            <div className="debug-output-head">TLC 出力</div>
+            <pre className="debug-output" ref={outputRef}>{stateData?.output || ''}</pre>
+          </div>
+        </div>
+
+        <div className="debug-note">
+          デバッガーは TLC の <code>-debugger</code> を socket-proxy 経由のサンドボックス内で実行します。
+          仕様の状態を確認したら「終了」でセッションを閉じてください。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -3463,7 +3884,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.6.0';
+  const studio = v?.studio || '0.7.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],

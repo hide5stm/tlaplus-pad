@@ -33,6 +33,14 @@ the TLA+ Foundation or the official TLA+ Tools project.
   with digest pinning; not bundled in this repository
 - Note: the image includes a JDK, Z3 and other dependencies under their respective licenses.
 
+## netcat-openbsd (in the TLC sandbox image)
+
+- Component: netcat-openbsd 1.226 (OpenBSD netcat, Debian patchlevel)
+- License: BSD-3-Clause
+- Source: https://packages.debian.org/sid/netcat-openbsd
+- Use: bridges TLC debugger's loopback TCP port to a Unix socket inside the
+  `--network none` sandbox image
+
 ## Graphviz (via @viz-js/viz)
 
 - Component: Graphviz 16.1.3 (WebAssembly build distributed by @viz-js/viz 3.32.0)

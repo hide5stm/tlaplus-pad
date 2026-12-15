@@ -325,3 +325,90 @@ export async function runJvm(mainClass, args, opts = {}) {
     child.on('close', (code, exitSignal) => { void finish(code, exitSignal); });
   });
 }
+
+/**
+ * Start a long-lived container with an attached stdin/stdout pipe.
+ * Used by the interactive REPL and the TLC debugger session.
+ */
+export async function startContainerSession(opts = {}) {
+  const rootless = await isRootlessDocker();
+  const {
+    runDir,
+    command,
+    image = IMAGE,
+    entrypoint = null,
+    mountJar = true,
+    env = null,
+    memoryMb = 512,
+    workers = 1,
+    maxDiskMb = LIMITS.defaultDiskMb,
+    tmpfsMb = 128,
+    tmpfsExec = false,
+  } = opts;
+
+  if (!runDir) throw new Error('runDir is required for a container session');
+  if (!Array.isArray(command) || command.length === 0) throw new Error('command is required');
+
+  const name = `tlaplus-pad-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : null;
+  const containerMemory = Math.max(
+    384,
+    Math.min(LIMITS.maxMemoryMb + LIMITS.containerOverheadMb, memoryMb + LIMITS.containerOverheadMb),
+  );
+  const cpus = Math.max(1, Math.min(workers || 1, 8));
+  const diskLimitMb = Math.max(16, Number(maxDiskMb) || LIMITS.defaultDiskMb);
+
+  const dockerArgs = [
+    'run', '-i', '--rm', '--name', name,
+    '--label', 'tlaplus-pad=1',
+    '--network', 'none',
+    '--read-only',
+    '--tmpfs', `/tmp:rw,size=${Math.max(64, tmpfsMb)}m${tmpfsExec ? ',exec' : ''}`,
+    '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges',
+    '--memory', `${containerMemory}m`,
+    '--memory-swap', `${containerMemory}m`,
+    '--cpus', String(cpus),
+    '--pids-limit', '256',
+    '--ulimit', 'core=0',
+    '--ulimit', 'nofile=2048',
+    '--ulimit', `fsize=${diskLimitMb * 1024 * 1024}`,
+    '--stop-timeout', '1',
+    ...(uid !== null && !rootless ? ['--user', `${uid}:${gid ?? uid}`] : []),
+    '-v', `${path.join(HOST_RUNTIME_DIR, path.basename(runDir))}:${CONTAINER_WORK}:rw`,
+    ...(mountJar ? ['-v', `${HOST_JAR}:${CONTAINER_JAR}:ro`] : []),
+    ...Object.entries(env || {}).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+    '-w', CONTAINER_WORK,
+    '--pull=never',
+    ...(entrypoint ? ['--entrypoint', entrypoint] : []),
+    image,
+    ...command,
+  ];
+
+  const child = spawn('docker', dockerArgs, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, LANG: 'C.UTF-8' },
+  });
+  child.stdin.on('error', () => {});
+  let killed = false;
+
+  const kill = () => {
+    if (killed) return;
+    killed = true;
+    execDocker(['kill', name]);
+    execDocker(['rm', '-f', name]);
+    try { child.stdin.end(); } catch { /* ignore */ }
+    if (!child.killed) child.kill('SIGKILL');
+  };
+
+  return {
+    child,
+    name,
+    write(text) {
+      if (!killed && child.stdin && child.stdin.writable) child.stdin.write(text);
+    },
+    kill,
+    get killed() { return killed; },
+  };
+}

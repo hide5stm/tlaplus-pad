@@ -74,3 +74,14 @@ export function verify({ files, main, cfg, options }, onEvent) {
   });
   return () => controller.abort();
 }
+
+export async function exportLatex({ files, main }) {
+  const res = await fetch('/api/export-latex', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ files, main }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.output || `HTTP ${res.status}`);
+  return data;
+}
