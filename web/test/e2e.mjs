@@ -818,7 +818,7 @@ const firstMeta = page.locator('.course-meta').first();
 await firstMeta.locator('summary').click();
 const metaText = await firstMeta.innerText();
 check('例題の出所・ライセンス・制約を確認できる',
-  /MIT/.test(metaText) && /独自実装/.test(metaText) && /参考/.test(metaText) && /制約/.test(metaText),
+  /MIT/.test(metaText) && /出所未確認/.test(metaText) && /参考/.test(metaText) && /制約/.test(metaText),
   metaText.replace(/\n/g, ' | ').slice(0, 100));
 await page.screenshot({ path: OUT + 'shot-course.png' });
 const diningCard = page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' });
@@ -926,27 +926,28 @@ const readWorkspaceFile = async (name) => page.evaluate((n) => {
   const raw = JSON.parse(localStorage.getItem('tlaplus-studio.workspace.v2') || '{}');
   return (raw.files || []).find((f) => f.name === n)?.content || '';
 }, name);
-const hoverToken = async (needle) => {
-  const pos = await page.evaluate((text) => {
-    const slots = [...document.querySelectorAll('.editor-slot')];
-    const slot = slots.find((s) => getComputedStyle(s).display !== 'none');
-    const root = slot?.querySelector('.cm-content');
-    if (!root) return null;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const idx = node.textContent.indexOf(text);
-      if (idx >= 0) {
-        const range = document.createRange();
-        range.setStart(node, idx);
-        range.setEnd(node, idx + text.length);
-        const rects = range.getClientRects();
-        const rect = rects[0] || range.getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      }
+const tokenPosition = async (needle) => page.evaluate((text) => {
+  const slots = [...document.querySelectorAll('.editor-slot')];
+  const slot = slots.find((s) => getComputedStyle(s).display !== 'none');
+  const root = slot?.querySelector('.cm-content');
+  if (!root) return null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const idx = node.textContent.indexOf(text);
+    if (idx >= 0) {
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, idx + text.length);
+      const rects = range.getClientRects();
+      const rect = rects[0] || range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     }
-    return null;
-  }, needle);
+  }
+  return null;
+}, needle);
+const hoverToken = async (needle) => {
+  const pos = await tokenPosition(needle);
   if (!pos) return null;
   await page.mouse.move(pos.x, pos.y);
   await page.waitForSelector('.cm-hover-card', { timeout: 4000 });
@@ -1020,6 +1021,10 @@ const convertedDoc = await readWorkspaceFile('Counter.tla');
 check('コマンドで文書をUnicode記号に変換できる',
   convertedDoc.includes('⊆') && convertedDoc.includes('≜') && convertedDoc.includes('≤') && convertedDoc.trim().endsWith('===='),
   convertedDoc.slice(-30).replace(/\n/g, ' | '));
+await page.getByRole('button', { name: /検証実行/ }).click();
+await page.waitForSelector('.result-card.ok', { timeout: 60000 });
+const convertedResult = await page.locator('.result-card').innerText();
+check('Unicode変換後もTLCで同じ検証結果になる', /全状態探索完了/.test(convertedResult), convertedResult.split('\n')[0]);
 await page.locator('.pane.left .cm-content:visible').first().click();
 await runCommand('ASCII記号に正規化');
 await page.waitForTimeout(350);
@@ -1039,6 +1044,7 @@ Also == TRUE /\\ FALSE
 Both ==
 ∧ (1 ∈ {1, 2})
 ∧ (2 ≤ 3)
+\\* note ⇒
 ====
 `;
 await page.locator('input[type=file]').first().setInputFiles([
@@ -1083,6 +1089,15 @@ await page.waitForTimeout(250);
 const setHover = await hoverToken('∈');
 check('集合演算子のHoverで意味と対応表を表示する',
   Boolean(setHover) && /要素である/.test(setHover) && /集合/.test(setHover));
+await page.mouse.move(0, 0);
+await page.waitForTimeout(250);
+const commentPos = await tokenPosition('⇒');
+if (commentPos) {
+  await page.mouse.move(commentPos.x, commentPos.y);
+  await page.waitForTimeout(550);
+}
+check('コメント内ではHoverチュートリアルを表示しない',
+  !commentPos || (await page.locator('.cm-hover-card').count()) === 0);
 
 // format Unicode bullets in LearnSpec
 await page.locator('.pane.left .cm-content:visible').first().click();

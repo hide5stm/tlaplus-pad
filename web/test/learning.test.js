@@ -10,9 +10,10 @@ import {
 } from '../../shared/tla-unicode.js';
 import {
   extractReplResult, matchesReplExpected, normalizeReplResult, stripAnsi,
+  isReplPromptComplete, canonicalizeReplValue,
 } from '../src/learning/repl.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
-import { COURSE, SAMPLES, EXAMPLE_METADATA } from '../src/samples.js';
+import { COURSE, SAMPLES, EXAMPLE_METADATA, validateExampleMetadata } from '../src/samples.js';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -47,8 +48,31 @@ test('symbol lookup resolves ASCII, Unicode and aliases to the same entry', () =
   assert.equal(lookupSymbol('no-such-symbol'), null);
 });
 
+test('temporal quantifiers and corrected dictionary content are accurate', () => {
+  const temporalAll = lookupSymbol('\\AA');
+  const temporalE = lookupSymbol('\\EE');
+  assert.equal(temporalAll?.id, 'temporalAll');
+  assert.equal(temporalE?.id, 'temporalE');
+  assert.notEqual(temporalAll?.id, lookupSymbol('\\A')?.id);
+  assert.notEqual(temporalE?.id, lookupSymbol('\\E')?.id);
+  assert.equal(temporalAll?.unicode, null);
+  assert.equal(temporalE?.unicode, null);
+  assert.match(temporalAll?.detail || '', /TLC/);
+  assert.match(temporalE?.detail || '', /TLC/);
+  assert.match(symbolById('choose').name, /条件を満たす値/);
+  assert.match(symbolById('choose').detail, /一意とは限り/);
+  assert.match(symbolById('A').c, /C標準にはない/);
+  assert.match(symbolById('E').c, /C標準にはない/);
+  assert.match(symbolById('cup').c, /C標準にはない/);
+  assert.match(symbolById('cap').c, /C標準にはない/);
+  assert.match(symbolById('subset').detail, /定義が必要/);
+  assert.match(symbolById('supseteq').detail, /定義が必要/);
+  assert.match(symbolById('equiv').detail, /<=>/);
+  assert.equal(symbolById('equiv').unicode, '≡');
+});
+
 test('tokenAt finds multi-character ASCII and Unicode operators at any character', () => {
-  for (const token of ['<=>', '\\subseteq', '\\notin', '/\\', '\\/', '[]', '<>', '~>', '->', ':=', '|->']) {
+  for (const token of ['<=>', '\\subseteq', '\\notin', '/\\', '\\/', '[]', '<>', '~>', '->', ':=', '|->', '\\AA', '\\EE']) {
     const line = `x ${token} y`;
     for (let i = 2; i < 2 + token.length; i++) {
       const match = tokenAt(line, i);
@@ -92,6 +116,18 @@ test('ASCII <-> Unicode conversion handles longest matches and aliases', () => {
   assert.equal(convertAsciiToUnicode('[x \\in S |-> x]'), '[x ∈ S ↦ x]');
   assert.equal(convertAsciiToUnicode('x := x + 1'), 'x ≔ x + 1');
   assert.equal(convertAsciiToUnicode('<<1, 2>>'), '⟨1, 2⟩');
+  assert.equal(convertAsciiToUnicode('\\AA x : F'), '\\AA x : F');
+  assert.equal(convertAsciiToUnicode('\\EE x : F'), '\\EE x : F');
+  assert.equal(convertUnicodeToAscii('\\AA x : F'), '\\AA x : F');
+  assert.equal(ASCII_TO_UNICODE.has('\\AA'), false);
+  assert.equal(ASCII_TO_UNICODE.has('\\EE'), false);
+  assert.equal(ASCII_TO_UNICODE.has('\\subset'), false);
+  assert.equal(ASCII_TO_UNICODE.has('\\supseteq'), false);
+  assert.equal(ASCII_TO_UNICODE.has('\\implies'), false);
+  assert.equal(convertAsciiToUnicode('\\implies TRUE'), '\\implies TRUE');
+  assert.equal(convertAsciiToUnicode('\\subset'), '\\subset');
+  assert.equal(convertAsciiToUnicode('{1} \\union {2}'), '{1} ∪ {2}');
+  assert.equal(convertAsciiToUnicode('{1} \\intersect {1}'), '{1} ∩ {1}');
   assert.equal(ASCII_TO_UNICODE.get('\\land'), '∧');
   assert.equal(UNICODE_TO_ASCII.get('∨'), '\\/');
   assert.equal(UNICODE_TO_ASCII.get('≤'), '<=');
@@ -105,14 +141,16 @@ test('conversion leaves comments, strings and module delimiters untouched', () =
     '(* nested (* \\in *) comment *)',
     'S == "a \\/ b == c"',
     'Inv == x \\in {1, 2} /\\ x <= 3',
-    '====',
+    '==== \\* End of module',
+    '(*--algorithm P {\n  variables y = 0;\n  inc: y := y + 1;\n} *)',
   ].join('\n');
   const converted = convertAsciiToUnicode(src);
   assert.match(converted, /\\\* comment \\\/ => ==/);
   assert.match(converted, /\(\* nested \(\* \\in \*\) comment \*\)/);
   assert.match(converted, /S ≜ "a \\\/ b == c"/);
   assert.match(converted, /Inv ≜ x ∈ \{1, 2\} ∧ x ≤ 3/);
-  assert.match(converted, /\n====$/);
+  assert.match(converted, /\n==== \\\* End of module/);
+  assert.ok(converted.includes('inc: y := y + 1;'));
   const back = convertUnicodeToAscii(converted);
   assert.equal(back, src);
 });
@@ -132,6 +170,7 @@ test('conversion supports selection ranges and typed token ending', () => {
   assert.equal(asciiOperatorEndingAt('Foo ==', 6)?.ascii, '==');
   assert.equal(asciiOperatorEndingAt('====', 4), null);
   assert.equal(asciiOperatorEndingAt('  ====', 6), null);
+  assert.equal(asciiOperatorEndingAt('==== \\* End of module', 4), null);
 });
 
 test('REPL result extraction strips prompts and startup logs', () => {
@@ -144,6 +183,18 @@ test('REPL result extraction strips prompts and startup logs', () => {
   );
   assert.equal(matchesReplExpected('TRUE\n(tla+) ', 'TRUE'), true);
   assert.equal(matchesReplExpected('FALSE\n(tla+) ', 'TRUE'), false);
+  assert.equal(extractReplResult('old', 'oldline1\nline2\n(tla+) '), 'line1\nline2');
+  assert.equal(isReplPromptComplete('TRUE\n'), false);
+  assert.equal(isReplPromptComplete('TRUE\n(tla+) '), true);
+  assert.equal(isReplPromptComplete('line1\nline2\n(tla+) \n'), true);
+  assert.equal(isReplPromptComplete('(tla+) TRUE\n(tla+) '), true);
+});
+
+test('REPL comparison ignores simple set order but keeps tuple order', () => {
+  assert.equal(matchesReplExpected('{3, 2, 1}\n(tla+) ', '{1, 2, 3}'), true);
+  assert.equal(canonicalizeReplValue('{{2}, {1}}'), '{{1}, {2}}');
+  assert.equal(matchesReplExpected('<<4, 2, 6>>', '<<2, 4, 6>>'), false);
+  assert.equal(matchesReplExpected('<<2, 4, 6>>\n(tla+) ', '<<2, 4, 6>>'), true);
 });
 
 test('Level 0 REPL exercises are complete and well-formed', () => {
@@ -164,22 +215,35 @@ test('Level 0 REPL exercises are complete and well-formed', () => {
   for (const lesson of REPL_LESSONS) {
     assert.deepEqual([lesson.expression, lesson.expected], expected[lesson.id], lesson.id);
     assert.ok(lesson.title && lesson.prompt && lesson.hint);
+    assert.equal(lesson.mode, 'experience');
     for (const id of lesson.symbols || []) assert.ok(symbolById(id), `unknown symbol ${id}`);
   }
 });
 
-test('every example has provenance, license, references and limitations metadata', () => {
-  const allowedProvenance = new Set(['original', 'adapted', 'third-party', 'unverified']);
+test('every example has valid provenance, license, references and limitations metadata', () => {
   for (const key of Object.keys(SAMPLES)) {
     assert.ok(EXAMPLE_METADATA[key], `missing metadata for sample ${key}`);
+    assert.deepEqual(validateExampleMetadata(EXAMPLE_METADATA[key]), [], key);
   }
   for (const item of COURSE) {
     const meta = item.meta;
     assert.ok(meta, `missing meta for ${item.key}`);
-    assert.equal(meta.license, 'MIT');
-    assert.ok(allowedProvenance.has(meta.provenance));
-    assert.ok(Array.isArray(meta.references) && meta.references.length > 0);
-    assert.ok(typeof meta.limitations === 'string' && meta.limitations.length > 10);
+    assert.deepEqual(validateExampleMetadata(meta), [], item.key);
     assert.ok(SAMPLES[item.key]?.meta === meta);
   }
+  assert.match(EXAMPLE_METADATA['dining-deadlock'].limitations, /4 本のフォーク/);
+  assert.match(EXAMPLE_METADATA['dining-safe'].limitations, /4 本のフォーク/);
+  assert.doesNotMatch(EXAMPLE_METADATA['dining-deadlock'].limitations, /5 本/);
+  assert.equal(EXAMPLE_METADATA.counter.provenance, 'unverified');
+  // Third-party licenses such as CC BY 4.0 must be representable.
+  const thirdParty = {
+    license: 'CC-BY-4.0',
+    provenance: 'third-party',
+    provenanceNote: 'Raft specification by Diego Ongaro, used under CC BY 4.0',
+    references: ['Diego Ongaro, raft.tla, https://github.com/ongardie/raft.tla'],
+    limitations: 'Reduced 3-server model; not a full Raft implementation.',
+  };
+  assert.deepEqual(validateExampleMetadata(thirdParty), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'unknown' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: '' }), []);
 });

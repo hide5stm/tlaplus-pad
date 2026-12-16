@@ -1967,6 +1967,13 @@ button.tool.on { color: var(--text); border-color: var(--accent); background: #1
 .repl-exercise { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .repl-exercise-head { display: flex; align-items: baseline; gap: 8px; }
 .repl-exercise-head h3 { margin: 0; font-size: 15px; }
+.repl-mode-badge {
+  color: var(--muted-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 9.5px;
+}
 .repl-exercise-id { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted-2); }
 .repl-exercise-prompt { margin: 0; color: #c7d6ea; font-size: 12px; line-height: 1.6; }
 .repl-expression-box {

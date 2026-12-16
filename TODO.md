@@ -183,6 +183,20 @@
 - [x] docs/learning.md 追加、README / docs 更新
 - [x] バージョン 0.8.0 / タグ / Release
 
+## v0.8.1（対応済み）
+
+- [x] `\AA` / `\EE` を時相量化演算子として独立項目化し、Unicode 変換表から除外
+- [x] Unicode 変換表を固定 JAR で検証した演算子・別名だけに整理
+- [x] `==== \* comment` などの終端行を変換対象外にし、PlusCal ブロック除外を明記
+- [x] 食事する哲学者のフォーク数を 4 本に修正、例題の provenance を `unverified` として記録
+- [x] メタデータ検証を MIT 固定からライセンス/出所の組み合わせ検証へ変更（CC BY 4.0 対応）
+- [x] CHOOSE・C/Python 対比・`\subset`/`\supseteq`/`\equiv` の辞典説明を修正
+- [x] REPL 演習の完了判定を新しい `(tla+)` プロンプト受信に変更し、タイムアウト/終了をエラー処理
+- [x] REPL の集合結果を順序無視で比較し、体験型（experience）であることを明示
+- [x] Hover をコメント・文字列内で抑止、Unicode 表示の大規模ファイル保護と制限を文書化
+- [x] 回帰テスト追加（Web 33 / E2E 152）とドキュメント更新
+- [x] バージョン 0.8.1 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

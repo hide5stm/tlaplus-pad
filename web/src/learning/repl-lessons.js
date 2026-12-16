@@ -1,6 +1,6 @@
 export const REPL_COURSE_PROGRESS_KEY = 'tlaplus-studio.repl-course.v1';
 
-export const REPL_LESSONS = [
+const RAW_REPL_LESSONS = [
   {
     id: '00-01', chapter: '00', title: '論理和（OR）', expression: 'TRUE \\/ FALSE', expected: 'TRUE',
     concepts: ['論理和', 'TRUE/FALSE'], symbols: ['or'],
@@ -62,3 +62,5 @@ export const REPL_LESSONS = [
     hint: '<< ... >> は順序付きの組（タプル）です。Len は列の要素数を返します。',
   },
 ];
+
+export const REPL_LESSONS = RAW_REPL_LESSONS.map((lesson) => ({ ...lesson, mode: 'experience' }));

@@ -4,8 +4,12 @@
 // mapped because TLA+ Tools only accepts ASCII `'`.
 
 export const TLA_UNICODE_OPERATORS = [
-  // Canonical pairs (the first entry for a Unicode char is used for
-  // Unicode -> ASCII conversion).
+  // Canonical pairs verified against the pinned TLA+ Tools parser.
+  // The first entry for a Unicode char is used for Unicode -> ASCII
+  // conversion. Keep this list limited to syntax/semantics verified aliases:
+  // \AA / \EE are temporal quantifiers and intentionally excluded, and
+  // non-builtin comparisons such as \subset / \supseteq are documented in
+  // the symbol dictionary but not auto-converted.
   { ascii: '<=>', unicode: '⇔' },
   { ascii: '=>', unicode: '⇒' },
   { ascii: '/\\', unicode: '∧' },
@@ -21,9 +25,6 @@ export const TLA_UNICODE_OPERATORS = [
   { ascii: '\\cup', unicode: '∪' },
   { ascii: '\\cap', unicode: '∩' },
   { ascii: '\\subseteq', unicode: '⊆' },
-  { ascii: '\\supseteq', unicode: '⊇' },
-  { ascii: '\\subset', unicode: '⊂' },
-  { ascii: '\\supset', unicode: '⊃' },
   { ascii: '[]', unicode: '□' },
   { ascii: '<>', unicode: '◇' },
   { ascii: '~>', unicode: '↝' },
@@ -35,51 +36,13 @@ export const TLA_UNICODE_OPERATORS = [
   { ascii: '\\times', unicode: '×' },
   { ascii: '\\div', unicode: '÷' },
   { ascii: '\\equiv', unicode: '≡' },
-  { ascii: '\\ll', unicode: '≪' },
-  { ascii: '\\gg', unicode: '≫' },
-  { ascii: '\\prec', unicode: '≺' },
-  { ascii: '\\succ', unicode: '≻' },
-  { ascii: '\\preceq', unicode: '⪯' },
-  { ascii: '\\succeq', unicode: '⪰' },
-  { ascii: '\\approx', unicode: '≈' },
-  { ascii: '\\sim', unicode: '∼' },
-  { ascii: '\\simeq', unicode: '≃' },
-  { ascii: '\\cong', unicode: '≅' },
-  { ascii: '\\asymp', unicode: '≍' },
-  { ascii: '\\doteq', unicode: '≐' },
-  { ascii: '\\propto', unicode: '∝' },
-  { ascii: '\\sqcap', unicode: '⊓' },
-  { ascii: '\\sqcup', unicode: '⊔' },
-  { ascii: '\\sqsubset', unicode: '⊏' },
-  { ascii: '\\sqsubseteq', unicode: '⊑' },
-  { ascii: '\\sqsupset', unicode: '⊐' },
-  { ascii: '\\sqsupseteq', unicode: '⊒' },
-  { ascii: '\\oplus', unicode: '⊕' },
-  { ascii: '\\ominus', unicode: '⊖' },
-  { ascii: '\\otimes', unicode: '⊗' },
-  { ascii: '\\oslash', unicode: '⊘' },
-  { ascii: '\\odot', unicode: '⊙' },
-  { ascii: '\\uplus', unicode: '⊎' },
-  { ascii: '\\leadsto', unicode: '↝' },
-  { ascii: '\\Box', unicode: '□' },
-  { ascii: '\\Diamond', unicode: '◇' },
-  { ascii: '\\langle', unicode: '⟨' },
-  { ascii: '\\rangle', unicode: '⟩' },
-  { ascii: '\\bullet', unicode: '●' },
-  { ascii: '\\bigcirc', unicode: '◯' },
-  // Common ASCII aliases (not canonical on the Unicode -> ASCII side).
+  // Verified ASCII aliases (not canonical on the Unicode -> ASCII side).
   { ascii: '\\leq', unicode: '≤' },
   { ascii: '\\geq', unicode: '≥' },
-  { ascii: '\\neq', unicode: '≠' },
-  { ascii: '\\not=', unicode: '≠' },
   { ascii: '\\land', unicode: '∧' },
   { ascii: '\\lor', unicode: '∨' },
   { ascii: '\\lnot', unicode: '¬' },
   { ascii: '\\neg', unicode: '¬' },
-  { ascii: '\\implies', unicode: '⇒' },
-  { ascii: '\\iff', unicode: '⇔' },
-  { ascii: '\\AA', unicode: '∀' },
-  { ascii: '\\EE', unicode: '∃' },
   { ascii: '\\union', unicode: '∪' },
   { ascii: '\\intersect', unicode: '∩' },
 ];
@@ -101,7 +64,9 @@ function isModuleDelimiterLine(text, pos) {
   let lineEnd = text.indexOf('\n', pos);
   if (lineEnd < 0) lineEnd = text.length;
   const line = text.slice(lineStart, lineEnd);
-  return /^\s*={4,}\s*$/.test(line);
+  // Module terminator lines can carry a trailing \* comment; protect them
+  // from `==` -> `≜` conversion in display, command and auto-input paths.
+  return /^\s*={4,}\s*(?:\\\*.*)?$/.test(line);
 }
 
 export function asciiAliasBoundary(text, start, end) {

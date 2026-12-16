@@ -183,54 +183,76 @@ INVARIANT Agreement
 export const EXAMPLE_METADATA = {
   counter: {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: 'TLA+ Pad の教育用に独自作成したカウンタモデルです。外部の仕様コードを転載していません。',
+    provenance: 'unverified',
+    provenanceNote: 'TLA+ Pad の教育用にリポジトリ内で作成されたカウンタモデル。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎'],
     limitations: '2 プロセスの単純化モデルです。Procs と Max は設定で制限します。',
   },
   bug: {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: 'Counter と同じモデルに、期待結果を確かめるための違反設定を組み合わせた教育用例題です。',
+    provenance: 'unverified',
+    provenanceNote: 'Counter と同じモデルに違反設定を組み合わせた教育用例題。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎'],
     limitations: '不変条件 total <= Max を意図的に破る設定です。モデルの構造自体は Counter と同じです。',
   },
   peterson: {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: 'Peterson のアルゴリズムを TLA+ Pad の PlusCal 教育用に独自にモデル化したものです。',
+    provenance: 'unverified',
+    provenanceNote: 'Peterson のアルゴリズムを PlusCal 教育用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Gary L. Peterson, Myths About the Mutual Exclusion Problem, Information Processing Letters 12(3), 1981'],
     limitations: '2 プロセス（Procs = {0, 1}）に限定しています。実装上のメモリモデルや弱いメモリ順序は扱いません。',
   },
   'dining-deadlock': {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: '食事する哲学者の問題を、デッドロック学習用に独自に TLA+ モデル化したものです。',
+    provenance: 'unverified',
+    provenanceNote: '食事する哲学者の問題をデッドロック学習用にリポジトリ内で TLA+ モデル化。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Edsger W. Dijkstra, Hierarchical Ordering of Sequential Processes, Acta Informatica 1, 1971'],
-    limitations: '4 人の哲学者と 5 本のフォークを前提にした小さな教育モデルです。取得順序を固定しない場合のデッドロックを示します。',
+    limitations: '4 人の哲学者と 4 本のフォークを前提にした小さな教育モデルです。取得順序を固定しない場合のデッドロックを示します。',
   },
   'dining-safe': {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: '食事する哲学者の問題に資源順序を導入した解決策を、学習用に独自にモデル化したものです。',
+    provenance: 'unverified',
+    provenanceNote: '食事する哲学者の資源順序による解決策を学習用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Edsger W. Dijkstra, Hierarchical Ordering of Sequential Processes, Acta Informatica 1, 1971'],
-    limitations: '4 人・5 本のフォークに限定した教育モデルです。飢餓（starvation）や公平性の詳細な検証は対象外です。',
+    limitations: '4 人・4 本のフォークに限定した教育モデルです。飢餓（starvation）や公平性の詳細な検証は対象外です。',
   },
   'byzantine-bug': {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: 'ビザンチン将軍問題の合意違反を学ぶための、独自の 1 ラウンド教育用モデルです。',
+    provenance: 'unverified',
+    provenanceNote: 'ビザンチン将軍問題の合意違反を学ぶ 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982'],
     limitations: '1 ラウンドの口頭メッセージ抽象モデルです。中継・多数決からなる OM(m) アルゴリズム全体は含みません。',
   },
   'byzantine-ok': {
     license: 'MIT',
-    provenance: 'original',
-    provenanceNote: '忠実な司令官のケースを確認するための、独自の 1 ラウンド教育用モデルです。',
+    provenance: 'unverified',
+    provenanceNote: '忠実な司令官のケースを確認する 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。',
     references: ['Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982'],
     limitations: '1 ラウンドの口頭メッセージ抽象モデルであり、署名付きメッセージや完全な合意アルゴリズムは扱いません。',
   },
 };
+
+
+export function validateExampleMetadata(meta) {
+  const errors = [];
+  if (!meta || typeof meta !== 'object') return ['metadata is missing'];
+  if (typeof meta.license !== 'string' || !meta.license.trim()) errors.push('license is required');
+  const provenance = meta.provenance;
+  if (!['original', 'adapted', 'third-party', 'unverified'].includes(provenance)) {
+    errors.push(`unsupported provenance: ${String(provenance)}`);
+  }
+  if (typeof meta.provenanceNote !== 'string' || !meta.provenanceNote.trim()) {
+    errors.push('provenanceNote is required');
+  }
+  if (!Array.isArray(meta.references) || meta.references.length === 0
+    || meta.references.some((r) => typeof r !== 'string' || !r.trim())) {
+    errors.push('references must contain at least one reference');
+  }
+  if (typeof meta.limitations !== 'string' || !meta.limitations.trim()) {
+    errors.push('limitations is required');
+  }
+  return errors;
+}
 
 export const SAMPLES = {
   counter: { name: 'Counter（検証成功）', spec: COUNTER_OK, cfg: COUNTER_OK_CFG, specName: 'Counter.tla', cfgName: 'Counter.cfg', meta: EXAMPLE_METADATA.counter },

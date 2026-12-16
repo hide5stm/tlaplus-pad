@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { REPL_LESSONS, REPL_COURSE_PROGRESS_KEY } from './repl-lessons.js';
-import { extractReplResult, matchesReplExpected, stripAnsi } from './repl.js';
+import { extractReplResult, isReplPromptComplete, matchesReplExpected } from './repl.js';
 import { symbolById } from './symbols.js';
 import { convertAsciiToUnicode } from '../../../shared/tla-unicode.js';
 
@@ -37,7 +37,23 @@ export default function ReplCourseModal({ options, onClose }) {
   const pct = Math.round((completedCount / REPL_LESSONS.length) * 100);
   const nextLesson = REPL_LESSONS.find((l) => !progress[l.id]?.completed) || null;
 
+  const clearPending = () => {
+    const pending = pendingRef.current;
+    if (pending?.timer) clearTimeout(pending.timer);
+    pendingRef.current = null;
+  };
+
+  const failPending = (message) => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    if (pending.timer) clearTimeout(pending.timer);
+    pendingRef.current = null;
+    setRunningLesson(false);
+    if (message) setError(message);
+  };
+
   const closeAll = async () => {
+    clearPending();
     const id = sessionRef.current;
     sessionRef.current = null;
     if (id) {
@@ -108,6 +124,11 @@ export default function ReplCourseModal({ options, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  useEffect(() => () => {
+    if (pendingRef.current?.timer) clearTimeout(pendingRef.current.timer);
+    pendingRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!sessionId) return undefined;
     let stopped = false;
@@ -119,22 +140,27 @@ export default function ReplCourseModal({ options, onClose }) {
         if (stopped || !data.ok) return;
         if (data.missing) {
           setAlive(false);
+          failPending('REPL セッションが終了しました。もう一度開いてください。');
           return;
         }
         const nextOutput = data.output || '';
         outputRef.current = nextOutput;
         setOutput(nextOutput);
         setAlive(Boolean(data.alive));
+        if (!data.alive) {
+          failPending('REPL セッションが終了しました。もう一度開いてください。');
+          return;
+        }
         const pending = pendingRef.current;
         if (pending) {
-          const fresh = stripAnsi(nextOutput.startsWith(pending.before)
+          const freshRaw = nextOutput.startsWith(pending.before)
             ? nextOutput.slice(pending.before.length)
-            : nextOutput);
-          const complete = fresh.includes('(tla+)') || fresh.includes('\n') || Date.now() - pending.startedAt > 2000;
-          if (complete && fresh.trim().length > 0) {
-            const actual = extractReplResult(pending.before, nextOutput);
+            : nextOutput;
+          if (isReplPromptComplete(freshRaw)) {
+            if (pending.timer) clearTimeout(pending.timer);
             pendingRef.current = null;
             setRunningLesson(false);
+            const actual = extractReplResult(pending.before, nextOutput);
             const ok = matchesReplExpected(actual, pending.expected);
             setFeedback({ lessonId: pending.lessonId, ok, actual });
             if (ok) {
@@ -191,12 +217,21 @@ export default function ReplCourseModal({ options, onClose }) {
     setFeedback(null);
     setRunningLesson(true);
     const before = outputRef.current;
-    pendingRef.current = {
+    const pending = {
       lessonId: lesson.id,
       expected: lesson.expected,
       before,
       startedAt: Date.now(),
+      timer: null,
     };
+    pending.timer = setTimeout(() => {
+      if (pendingRef.current === pending) {
+        pendingRef.current = null;
+        setRunningLesson(false);
+        setError('REPL の評価がタイムアウトしました。式を確認して再試行してください。');
+      }
+    }, 15000);
+    pendingRef.current = pending;
     try {
       const res = await fetch('/api/repl/input', {
         method: 'POST',
@@ -206,7 +241,8 @@ export default function ReplCourseModal({ options, onClose }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     } catch (err) {
-      pendingRef.current = null;
+      if (pending.timer) clearTimeout(pending.timer);
+      if (pendingRef.current === pending) pendingRef.current = null;
       setRunningLesson(false);
       setError(String(err?.message || err));
     }
@@ -275,6 +311,7 @@ export default function ReplCourseModal({ options, onClose }) {
             <div className="repl-exercise-head">
               <span className="course-chapter">{lesson.chapter}</span>
               <h3>{lesson.title}</h3>
+              <span className="repl-mode-badge" title="用意された式を実行して確認する体験型の演習です">体験</span>
               <span className="repl-exercise-id">{lesson.id}</span>
             </div>
             <p className="repl-exercise-prompt">{lesson.prompt}</p>

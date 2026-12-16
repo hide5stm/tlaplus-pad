@@ -89,8 +89,14 @@ class UnicodeSymbolWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+// Avoid rescanning very large specifications on every edit in display mode.
+// Typical learning specs are far below this limit; larger files keep ASCII
+// display while still allowing explicit conversion commands.
+const UNICODE_DISPLAY_SCAN_LIMIT = 300_000;
+
 function buildUnicodeDecorations(doc) {
   const text = doc.toString();
+  if (text.length > UNICODE_DISPLAY_SCAN_LIMIT) return Decoration.none;
   const changes = findOperatorChanges(text, 'ascii-to-unicode', { skipCommentsAndStrings: true });
   if (changes.length === 0) return Decoration.none;
   const ranges = [];
@@ -233,6 +239,9 @@ function buildSymbolHover(entry, { onTryRepl = null } = {}) {
 }
 
 function wordHover(view, pos) {
+  // Keep operator/identifier explanations out of comments and strings. The
+  // same lexical guard is used by Unicode auto-input.
+  if (insideCommentOrString(view.state.doc.toString(), pos)) return null;
   const line = view.state.doc.lineAt(pos);
   const match = tokenAt(line.text, pos - line.from);
   if (!match) return null;
