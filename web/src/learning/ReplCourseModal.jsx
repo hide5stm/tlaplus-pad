@@ -117,6 +117,10 @@ export default function ReplCourseModal({ options, onClose }) {
         if (!res.ok) return;
         const data = await res.json();
         if (stopped || !data.ok) return;
+        if (data.missing) {
+          setAlive(false);
+          return;
+        }
         const nextOutput = data.output || '';
         outputRef.current = nextOutput;
         setOutput(nextOutput);

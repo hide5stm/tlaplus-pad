@@ -3401,6 +3401,10 @@ function ReplModal({ options, onClose, initialInput = '', onOpenCourse = null })
         if (!res.ok) return;
         const data = await res.json();
         if (!stopped && data.ok) {
+          if (data.missing) {
+            setAlive(false);
+            return;
+          }
           setOutput(data.output || '');
           setAlive(Boolean(data.alive));
         }

@@ -546,7 +546,11 @@ app.post('/api/repl/start', async (req, res) => {
 
 app.get('/api/repl/poll', (req, res) => {
   const entry = replSessions.get(String(req.query.sessionId || ''));
-  if (!entry) return res.status(404).json({ ok: false, error: 'REPL セッションが見つかりません' });
+  if (!entry) {
+    // Polling races with close are normal; return 200 so browsers do not log
+    // a failed network request while a modal is shutting down.
+    return res.json({ ok: true, missing: true, alive: false, exitCode: null, output: '' });
+  }
   const session = entry.session;
   res.json({ ok: true, alive: session.alive, exitCode: session.exitCode, output: session.output });
 });
