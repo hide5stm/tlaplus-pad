@@ -168,6 +168,21 @@
 - [x] docs/tools.md を追加
 - [x] バージョン 0.7.0 / タグ / Release
 
+## v0.8.0（対応済み）
+
+- [x] 例題の出所・ライセンス・参考・制約メタデータ（`EXAMPLE_METADATA`）とコース表示
+- [x] `THIRD_PARTY_NOTICES.md` / `docs/course.md` に例題ライセンス方針と追加チェックリスト
+- [x] 記号辞典を単一データソース化（補完・Hover・パレット・REPL 演習・変換で共用）
+- [x] Hover の記号トークン検出を修正し、数学表記・意味・C/Python 対比・真理値表・使用例・関連記号・REPLで試すを表示
+- [x] 記号パレット（カテゴリ別・検索・ASCII / Unicode 挿入・カーソル位置挿入）
+- [x] Level 0 REPL 基礎演習 10 問（ヒント・正誤判定・次のおすすめ・独立進捗・リセット）
+- [x] Unicode 演算子対応（ハイライト・補完・Hover・整形・ローカル Lint・TLC/PlusCal/REPL/LaTeX 正規化）
+- [x] Unicode 表示モード（文書を変えない表示）と ASCII ↔ Unicode 変換コマンド
+- [x] Unicode 自動入力オプション（`\/` → `∨`、コメント/文字列除外、Undo 対応）
+- [x] E2E 150 項目で学習支援・Unicode・REPL 演習・例題メタデータを検証
+- [x] docs/learning.md 追加、README / docs 更新
+- [x] バージョン 0.8.0 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

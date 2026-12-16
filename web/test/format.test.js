@@ -85,3 +85,32 @@ test('formatTlaText preserves a missing final newline unless requested', () => {
   assert.equal(formatTlaText('VARIABLE x'), 'VARIABLE x');
   assert.equal(formatTlaText('VARIABLE x', { ensureFinalNewline: true }), 'VARIABLE x\n');
 });
+
+test('formatTlaText handles Unicode definition operator and bullets', () => {
+  const input = [
+    '---- MODULE U ----',
+    'EXTENDS Integers',
+    'VARIABLE x',
+    'Foo(a,b)≜a+b',
+    'Next ≜',
+    '∨ x = 0',
+    '∨ x = 1',
+    'Both ==',
+    '  ∧ x = 0',
+    '  ∧ UNCHANGED x',
+    '====',
+  ].join('\n');
+  assert.equal(formatTlaText(input), [
+    '---- MODULE U ----',
+    'EXTENDS Integers',
+    'VARIABLE x',
+    'Foo(a,b) ≜ a+b',
+    'Next ≜',
+    '  ∨ x = 0',
+    '  ∨ x = 1',
+    'Both ==',
+    '  ∧ x = 0',
+    '  ∧ UNCHANGED x',
+    '====',
+  ].join('\n'));
+});

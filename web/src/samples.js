@@ -180,19 +180,72 @@ CONSTANT
     CommanderLoyal = TRUE
 INVARIANT Agreement
 `;
+export const EXAMPLE_METADATA = {
+  counter: {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: 'TLA+ Pad の教育用に独自作成したカウンタモデルです。外部の仕様コードを転載していません。',
+    references: ['Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎'],
+    limitations: '2 プロセスの単純化モデルです。Procs と Max は設定で制限します。',
+  },
+  bug: {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: 'Counter と同じモデルに、期待結果を確かめるための違反設定を組み合わせた教育用例題です。',
+    references: ['Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎'],
+    limitations: '不変条件 total <= Max を意図的に破る設定です。モデルの構造自体は Counter と同じです。',
+  },
+  peterson: {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: 'Peterson のアルゴリズムを TLA+ Pad の PlusCal 教育用に独自にモデル化したものです。',
+    references: ['Gary L. Peterson, Myths About the Mutual Exclusion Problem, Information Processing Letters 12(3), 1981'],
+    limitations: '2 プロセス（Procs = {0, 1}）に限定しています。実装上のメモリモデルや弱いメモリ順序は扱いません。',
+  },
+  'dining-deadlock': {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: '食事する哲学者の問題を、デッドロック学習用に独自に TLA+ モデル化したものです。',
+    references: ['Edsger W. Dijkstra, Hierarchical Ordering of Sequential Processes, Acta Informatica 1, 1971'],
+    limitations: '4 人の哲学者と 5 本のフォークを前提にした小さな教育モデルです。取得順序を固定しない場合のデッドロックを示します。',
+  },
+  'dining-safe': {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: '食事する哲学者の問題に資源順序を導入した解決策を、学習用に独自にモデル化したものです。',
+    references: ['Edsger W. Dijkstra, Hierarchical Ordering of Sequential Processes, Acta Informatica 1, 1971'],
+    limitations: '4 人・5 本のフォークに限定した教育モデルです。飢餓（starvation）や公平性の詳細な検証は対象外です。',
+  },
+  'byzantine-bug': {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: 'ビザンチン将軍問題の合意違反を学ぶための、独自の 1 ラウンド教育用モデルです。',
+    references: ['Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982'],
+    limitations: '1 ラウンドの口頭メッセージ抽象モデルです。中継・多数決からなる OM(m) アルゴリズム全体は含みません。',
+  },
+  'byzantine-ok': {
+    license: 'MIT',
+    provenance: 'original',
+    provenanceNote: '忠実な司令官のケースを確認するための、独自の 1 ラウンド教育用モデルです。',
+    references: ['Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982'],
+    limitations: '1 ラウンドの口頭メッセージ抽象モデルであり、署名付きメッセージや完全な合意アルゴリズムは扱いません。',
+  },
+};
+
 export const SAMPLES = {
-  counter: { name: 'Counter（検証成功）', spec: COUNTER_OK, cfg: COUNTER_OK_CFG, specName: 'Counter.tla', cfgName: 'Counter.cfg' },
-  bug: { name: 'Counter（不変条件違反）', spec: COUNTER_OK, cfg: COUNTER_BUG_CFG, specName: 'Counter.tla', cfgName: 'CounterBug.cfg' },
-  peterson: { name: 'Peterson 相互排他', spec: PETERSON, cfg: PETERSON_CFG, specName: 'Peterson.tla', cfgName: 'Peterson.cfg' },
-  'dining-deadlock': { name: '食事する哲学者（デッドロック）', spec: DINING_PHILOSOPHERS, cfg: DINING_BUG_CFG, specName: 'DiningPhilosophers.tla', cfgName: 'DiningBug.cfg' },
-  'dining-safe': { name: '食事する哲学者（順序付け）', spec: DINING_PHILOSOPHERS, cfg: DINING_OK_CFG, specName: 'DiningPhilosophers.tla', cfgName: 'DiningSafe.cfg' },
-  'byzantine-bug': { name: 'ビザンチン将軍（背叛司令官）', spec: BYZANTINE_GENERALS, cfg: BYZANTINE_BUG_CFG, specName: 'ByzantineGenerals.tla', cfgName: 'ByzantineBug.cfg' },
-  'byzantine-ok': { name: 'ビザンチン将軍（忠実司令官）', spec: BYZANTINE_GENERALS, cfg: BYZANTINE_OK_CFG, specName: 'ByzantineGenerals.tla', cfgName: 'ByzantineOk.cfg' },
+  counter: { name: 'Counter（検証成功）', spec: COUNTER_OK, cfg: COUNTER_OK_CFG, specName: 'Counter.tla', cfgName: 'Counter.cfg', meta: EXAMPLE_METADATA.counter },
+  bug: { name: 'Counter（不変条件違反）', spec: COUNTER_OK, cfg: COUNTER_BUG_CFG, specName: 'Counter.tla', cfgName: 'CounterBug.cfg', meta: EXAMPLE_METADATA.bug },
+  peterson: { name: 'Peterson 相互排他', spec: PETERSON, cfg: PETERSON_CFG, specName: 'Peterson.tla', cfgName: 'Peterson.cfg', meta: EXAMPLE_METADATA.peterson },
+  'dining-deadlock': { name: '食事する哲学者（デッドロック）', spec: DINING_PHILOSOPHERS, cfg: DINING_BUG_CFG, specName: 'DiningPhilosophers.tla', cfgName: 'DiningBug.cfg', meta: EXAMPLE_METADATA['dining-deadlock'] },
+  'dining-safe': { name: '食事する哲学者（順序付け）', spec: DINING_PHILOSOPHERS, cfg: DINING_OK_CFG, specName: 'DiningPhilosophers.tla', cfgName: 'DiningSafe.cfg', meta: EXAMPLE_METADATA['dining-safe'] },
+  'byzantine-bug': { name: 'ビザンチン将軍（背叛司令官）', spec: BYZANTINE_GENERALS, cfg: BYZANTINE_BUG_CFG, specName: 'ByzantineGenerals.tla', cfgName: 'ByzantineBug.cfg', meta: EXAMPLE_METADATA['byzantine-bug'] },
+  'byzantine-ok': { name: 'ビザンチン将軍（忠実司令官）', spec: BYZANTINE_GENERALS, cfg: BYZANTINE_OK_CFG, specName: 'ByzantineGenerals.tla', cfgName: 'ByzantineOk.cfg', meta: EXAMPLE_METADATA['byzantine-ok'] },
 };
 
 export const COURSE = [
   {
     key: 'counter',
+    meta: EXAMPLE_METADATA.counter,
     chapter: '01',
     title: '状態と不変条件',
     level: '入門',
@@ -202,6 +255,7 @@ export const COURSE = [
   },
   {
     key: 'bug',
+    meta: EXAMPLE_METADATA.bug,
     chapter: '02',
     title: '反例を読む',
     level: '入門',
@@ -211,6 +265,7 @@ export const COURSE = [
   },
   {
     key: 'peterson',
+    meta: EXAMPLE_METADATA.peterson,
     chapter: '03',
     title: '相互排他',
     level: '初級',
@@ -220,6 +275,7 @@ export const COURSE = [
   },
   {
     key: 'dining-deadlock',
+    meta: EXAMPLE_METADATA['dining-deadlock'],
     chapter: '04',
     title: '食事する哲学者：デッドロック',
     level: '初級',
@@ -229,6 +285,7 @@ export const COURSE = [
   },
   {
     key: 'dining-safe',
+    meta: EXAMPLE_METADATA['dining-safe'],
     chapter: '05',
     title: '食事する哲学者：解決',
     level: '中級',
@@ -238,6 +295,7 @@ export const COURSE = [
   },
   {
     key: 'byzantine-bug',
+    meta: EXAMPLE_METADATA['byzantine-bug'],
     chapter: '06',
     title: 'ビザンチン将軍：背叛司令官',
     level: '中級',
@@ -247,6 +305,7 @@ export const COURSE = [
   },
   {
     key: 'byzantine-ok',
+    meta: EXAMPLE_METADATA['byzantine-ok'],
     chapter: '07',
     title: 'ビザンチン将軍：忠実司令官',
     level: '中級',

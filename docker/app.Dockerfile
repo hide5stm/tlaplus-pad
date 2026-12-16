@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
 COPY web ./web
+COPY shared ./shared
 COPY scripts ./scripts
 RUN npm ci
 RUN npm run licenses:collect
@@ -28,6 +29,7 @@ COPY packages ./packages
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY server ./server
+COPY shared ./shared
 COPY --from=build /app/web/dist ./web/dist
 COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_NPM.md ./
 COPY licenses ./licenses

@@ -7,13 +7,13 @@
 // Comments and string literals are not rewritten.
 
 const TOP_LEVEL_RE = /^(?:----|====|EXTENDS\b|CONSTANT\b|CONSTANTS\b|VARIABLE\b|VARIABLES\b|ASSUME\b|THEOREM\b|LEMMA\b|PROPOSITION\b|COROLLARY\b|RECURSIVE\b|INSTANCE\b|LOCAL\b)/;
-const TOP_DEF_RE = /^([A-Za-z_][A-Za-z0-9_]*)(\s*\([^)]*\))?\s*==\s*(.*)$/;
+const TOP_DEF_RE = /^([A-Za-z_][A-Za-z0-9_]*)(\s*\([^)]*\))?\s*(==|≜)\s*(.*)$/;
 
 function normalizeOneDef(line) {
   const m = TOP_DEF_RE.exec(line);
   if (!m) return line;
   const params = m[2] ? m[2].replace(/\s+/g, ' ').replace(/\s*\(/, '(').replace(/\)\s*$/, ')') : '';
-  return `${m[1]}${params} ==${m[3] ? ` ${m[3]}` : ''}`;
+  return `${m[1]}${params} ${m[3]}${m[4] ? ` ${m[4]}` : ''}`;
 }
 
 function normalizeDefinitionEq(line) {
@@ -174,7 +174,8 @@ export function formatTlaText(text, { ensureFinalNewline = false, indent = 2 } =
     let level = 1 + letLevels.length + pendingExtra;
     const currentIf = ifStack.length > 0 ? ifStack[ifStack.length - 1] : null;
     if (currentIf != null && pendingExtra > 0) level = currentIf + pendingExtra;
-    const startsBullet = line.startsWith('\\/') || line.startsWith('/\\');
+    const startsBullet = line.startsWith('\\/') || line.startsWith('/\\')
+      || line.startsWith('∨') || line.startsWith('∧');
 
     if (line === 'IN' || /^IN\b/.test(line)) {
       const popped = letLevels.pop();

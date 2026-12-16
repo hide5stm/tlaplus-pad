@@ -2,6 +2,8 @@ import { chromium } from 'playwright-core';
 import { zipSync, strToU8 } from 'fflate';
 import fs from 'node:fs/promises';
 import { COURSE, SAMPLES } from '../src/samples.js';
+import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
+import { extractReplResult, stripAnsi } from '../src/learning/repl.js';
 
 const OUT = new URL('./', import.meta.url).pathname;
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:5173/';
@@ -812,6 +814,12 @@ if (await resetBeforeCourse.isEnabled()) await resetBeforeCourse.click();
 await page.waitForTimeout(100);
 const courseCards = await page.locator('.course-card').count();
 check('例題コースに教科書例題が並ぶ', courseCards === COURSE.length, `cards=${courseCards}`);
+const firstMeta = page.locator('.course-meta').first();
+await firstMeta.locator('summary').click();
+const metaText = await firstMeta.innerText();
+check('例題の出所・ライセンス・制約を確認できる',
+  /MIT/.test(metaText) && /独自実装/.test(metaText) && /参考/.test(metaText) && /制約/.test(metaText),
+  metaText.replace(/\n/g, ' | ').slice(0, 100));
 await page.screenshot({ path: OUT + 'shot-course.png' });
 const diningCard = page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' });
 await diningCard.locator('.course-actions .primary').click();
@@ -910,6 +918,320 @@ check('TLC デバッガーでステップ実行できる',
   debugStatus);
 await page.locator('.debug-modal .about-close').click();
 await page.waitForSelector('.debug-modal', { state: 'detached' });
+
+// --- 13. beginner learning: symbol palette / Unicode / hover / REPL basics ---
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const activeEditorText = async () => page.locator('.pane.left .cm-content:visible').first().innerText();
+const readWorkspaceFile = async (name) => page.evaluate((n) => {
+  const raw = JSON.parse(localStorage.getItem('tlaplus-studio.workspace.v2') || '{}');
+  return (raw.files || []).find((f) => f.name === n)?.content || '';
+}, name);
+const hoverToken = async (needle) => {
+  const pos = await page.evaluate((text) => {
+    const slots = [...document.querySelectorAll('.editor-slot')];
+    const slot = slots.find((s) => getComputedStyle(s).display !== 'none');
+    const root = slot?.querySelector('.cm-content');
+    if (!root) return null;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.textContent.indexOf(text);
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + text.length);
+        const rects = range.getClientRects();
+        const rect = rects[0] || range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+    }
+    return null;
+  }, needle);
+  if (!pos) return null;
+  await page.mouse.move(pos.x, pos.y);
+  await page.waitForSelector('.cm-hover-card', { timeout: 4000 });
+  return page.locator('.cm-hover-card').innerText();
+};
+const runCommand = async (label) => {
+  await page.keyboard.press('Control+Shift+P');
+  await page.waitForSelector('.command-palette');
+  await page.locator('.command-input').fill(label);
+  await page.waitForTimeout(120);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(350);
+};
+
+// 13a. symbol palette: search, Unicode insertion, ASCII insertion and preference
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(450);
+await page.getByRole('button', { name: '記号', exact: true }).click();
+await page.waitForSelector('.palette-modal');
+const paletteItems = await page.locator('.palette-item').count();
+check('記号パレットが開き記号が一覧表示される', paletteItems > 30, `items=${paletteItems}`);
+await page.locator('.palette-search').fill('論理和');
+await page.waitForTimeout(150);
+const filteredPalette = await page.locator('.palette-item').count();
+check('記号パレットを日本語で検索できる', filteredPalette === 1 && /論理和/.test(await page.locator('.palette-item').innerText()), `filtered=${filteredPalette}`);
+await page.locator('.palette-notation button', { hasText: 'Unicode' }).click();
+await page.locator('.palette-item').first().click();
+await page.waitForSelector('.palette-modal', { state: 'detached' });
+await page.waitForTimeout(250);
+const paletteDoc = await readWorkspaceFile('Counter.tla');
+check('記号パレットからUnicode記号を挿入できる', paletteDoc.includes('∨'), paletteDoc.slice(0, 22));
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(350);
+await page.getByRole('button', { name: '記号', exact: true }).click();
+await page.waitForSelector('.palette-modal');
+await page.locator('.palette-search').fill('和集合');
+await page.locator('.palette-notation button', { hasText: 'ASCII' }).click();
+await page.locator('.palette-item').first().click();
+await page.waitForSelector('.palette-modal', { state: 'detached' });
+await page.waitForTimeout(250);
+const paletteAsciiDoc = await readWorkspaceFile('Counter.tla');
+check('記号パレットからASCII記号を挿入できる', paletteAsciiDoc.includes('\\cup'), paletteAsciiDoc.slice(0, 22));
+
+// 13b. Unicode display mode (non-destructive) and conversion commands
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(450);
+const displayToggle = page.locator('.status-toggle');
+check('Unicode表示の初期状態がオフ', /OFF/.test(await displayToggle.innerText()), await displayToggle.innerText());
+await displayToggle.click();
+await page.waitForTimeout(450);
+const shownText = await activeEditorText();
+const docDuringDisplay = await readWorkspaceFile('Counter.tla');
+check('Unicode表示でASCII文書を記号表示に変換する',
+  shownText.includes('⊆') && shownText.includes('≤') && shownText.includes('≜'),
+  shownText.split('\n').find((l) => l.includes('⊆')) || '');
+check('Unicode表示は文書内容を変更しない',
+  docDuringDisplay.includes('\\subseteq') && docDuringDisplay.includes('==') && !docDuringDisplay.includes('⊆') && !docDuringDisplay.includes('≜'));
+await page.screenshot({ path: OUT + 'shot-unicode-display.png' });
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForSelector('.cm-editor', { timeout: 15000 });
+await page.waitForTimeout(500);
+check('Unicode表示の設定がリロード後も保持される',
+  /ON/.test(await page.locator('.status-toggle').innerText()) && (await activeEditorText()).includes('⊆'));
+await page.locator('.status-toggle').click();
+await page.waitForTimeout(350);
+check('Unicode表示をオフに戻せる', (await activeEditorText()).includes('\\subseteq'));
+await page.locator('.pane.left .cm-content:visible').first().click();
+await runCommand('Unicode記号に変換');
+await page.waitForTimeout(350);
+const convertedDoc = await readWorkspaceFile('Counter.tla');
+check('コマンドで文書をUnicode記号に変換できる',
+  convertedDoc.includes('⊆') && convertedDoc.includes('≜') && convertedDoc.includes('≤') && convertedDoc.trim().endsWith('===='),
+  convertedDoc.slice(-30).replace(/\n/g, ' | '));
+await page.locator('.pane.left .cm-content:visible').first().click();
+await runCommand('ASCII記号に正規化');
+await page.waitForTimeout(350);
+const normalizedDoc = await readWorkspaceFile('Counter.tla');
+check('コマンドでUnicode記号をASCIIに正規化できる',
+  normalizedDoc.includes('\\subseteq') && normalizedDoc.includes('==') && !normalizedDoc.includes('≜') && normalizedDoc.trim().endsWith('===='));
+
+// 13c. rich hover on ASCII and Unicode operators + REPL handoff
+const learnSpec = `---- MODULE LearnSpec ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == (x < 3 ∧ x' = x + 1) ∨ (x > 0 ∧ x' = x - 1)
+Inv == x ∈ 0..3
+Logic == TRUE \\/ FALSE
+Also == TRUE /\\ FALSE
+Both ==
+∧ (1 ∈ {1, 2})
+∧ (2 ≤ 3)
+====
+`;
+await page.locator('input[type=file]').first().setInputFiles([
+  { name: 'LearnSpec.tla', mimeType: 'text/plain', buffer: Buffer.from(learnSpec) },
+  { name: 'LearnSpec.cfg', mimeType: 'text/plain', buffer: Buffer.from('INIT Init\nNEXT Next\nINVARIANT Inv\n') },
+]);
+await page.waitForTimeout(700);
+await fileRow('LearnSpec.tla').hover();
+await fileRow('LearnSpec.tla').locator('button[title="検証対象にする"]').click();
+await fileRow('LearnSpec.cfg').hover();
+await fileRow('LearnSpec.cfg').locator('button[title="使用する設定にする"]').click();
+await page.waitForTimeout(900);
+check('Unicode演算子を含む仕様でローカルLintエラーが出ない',
+  (await page.locator('.cm-lintRange-error').count()) === 0,
+  `errors=${await page.locator('.cm-lintRange-error').count()}`);
+const orHover = await hoverToken('\\/');
+check('Hoverで演算子のチュートリアルを表示する',
+  Boolean(orHover) && /論理和/.test(orHover) && /TRUE/.test(orHover) && /FALSE/.test(orHover) && /Python/.test(orHover),
+  (orHover || '').replace(/\n/g, ' | ').slice(0, 120));
+const replTryButton = page.locator('.cm-hover-repl-btn');
+check('HoverからREPLで試すボタンを表示する', (await replTryButton.count()) === 1);
+if (await replTryButton.count()) {
+  await replTryButton.click();
+  await page.waitForSelector('.repl-modal', { timeout: 5000 });
+  await page.waitForFunction(
+    () => (document.querySelector('.repl-form input')?.value || '').includes('TRUE'),
+    null, { timeout: 5000 },
+  );
+  check('Hoverの使用例がREPL入力欄に引き継がれる',
+    (await page.locator('.repl-form input').inputValue()) === 'TRUE \\/ FALSE',
+    await page.locator('.repl-form input').inputValue());
+  await page.locator('.repl-modal .about-close').click();
+  await page.waitForSelector('.repl-modal', { state: 'detached' });
+}
+await page.mouse.move(0, 0);
+await page.waitForTimeout(250);
+const andHover = await hoverToken('∧');
+check('Unicode演算子のHoverも同じ辞典を引く',
+  Boolean(andHover) && /論理積/.test(andHover) && /∧/.test(andHover));
+await page.mouse.move(0, 0);
+await page.waitForTimeout(250);
+const setHover = await hoverToken('∈');
+check('集合演算子のHoverで意味と対応表を表示する',
+  Boolean(setHover) && /要素である/.test(setHover) && /集合/.test(setHover));
+
+// format Unicode bullets in LearnSpec
+await page.locator('.pane.left .cm-content:visible').first().click();
+await runCommand('ドキュメントを整形');
+await page.waitForTimeout(350);
+const formattedLearn = await readWorkspaceFile('LearnSpec.tla');
+check('Unicode bullet行を整形できる', formattedLearn.includes('\n  ∧ (1 ∈ {1, 2})'), formattedLearn.split('\n').slice(-5).join(' | '));
+
+// verify Unicode spec with TLC (no host Java)
+await page.getByRole('button', { name: /検証実行/ }).click();
+await page.waitForSelector('.result-card.ok', { timeout: 60000 });
+const unicodeResult = await page.locator('.result-card').innerText();
+check('Unicode演算子を含む仕様をTLCで検証できる', /全状態探索完了/.test(unicodeResult), unicodeResult.split('\n')[0]);
+
+// LaTeX export normalizes Unicode operators for tla2tex
+const unicodeTexPromise = page.waitForEvent('download');
+await page.getByRole('button', { name: 'TeX', exact: true }).click();
+const unicodeTex = await unicodeTexPromise;
+const unicodeTexPath = await unicodeTex.path();
+const unicodeTexContent = await fs.readFile(unicodeTexPath, 'utf8');
+check('Unicode仕様のLaTeXエクスポートが成功する',
+  /^LearnSpec\.tex$/.test(unicodeTex.suggestedFilename()) && /\\documentclass/.test(unicodeTexContent),
+  `${unicodeTex.suggestedFilename()} ${unicodeTexContent.length} bytes`);
+
+// 13d. Unicode auto-input with undo and comment exclusion
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(450);
+if ((await page.locator('.options-bar').count()) === 0) {
+  await page.getByRole('button', { name: /オプション/ }).click();
+}
+await page.waitForSelector('.options-bar');
+const autoInputLabel = page.locator('.options-bar label', { hasText: 'Unicode自動入力' });
+await autoInputLabel.locator('input').check();
+await page.locator('.pane.left .cm-content:visible').first().click();
+await page.keyboard.press('Control+End');
+await page.keyboard.type('\nAuto == TRUE \\/ ');
+await page.waitForTimeout(350);
+const autoConverted = await readWorkspaceFile('Counter.tla');
+check('Unicode自動入力で\\/が∨に変換される',
+  autoConverted.includes('Auto ≜ TRUE ∨ '), autoConverted.slice(-30).replace(/\n/g, ' | '));
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(300);
+const autoUndone = await readWorkspaceFile('Counter.tla');
+check('Unicode自動入力をUndoするとASCII表記に戻る',
+  autoUndone.includes('Auto ≜ TRUE \\/') && !autoUndone.includes('Auto ≜ TRUE ∨'), autoUndone.slice(-30).replace(/\n/g, ' | '));
+await page.keyboard.type('\n\\* comment \\/ ');
+await page.waitForTimeout(300);
+const autoComment = await readWorkspaceFile('Counter.tla');
+check('Unicode自動入力はコメント内を変換しない', autoComment.includes('\\* comment \\/ '));
+await autoInputLabel.locator('input').uncheck();
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(350);
+
+// 13e. Level 0 REPL exercises: all expressions work against tlc2.REPL
+const replStartRes = await page.request.post(new URL('/api/repl/start', APP_URL).toString(), {
+  data: { options: { memoryMb: 512 } },
+});
+const replStart = await replStartRes.json();
+check('基礎演習用REPLセッションを起動できる', replStart.ok === true, JSON.stringify(replStart).slice(0, 120));
+if (replStart.ok) {
+  const sid = replStart.sessionId;
+  let current = '';
+  for (let i = 0; i < 50; i++) {
+    await sleep(150);
+    const r = await page.request.get(new URL(`/api/repl/poll?sessionId=${encodeURIComponent(sid)}`, APP_URL).toString());
+    const d = await r.json();
+    current = d.output || '';
+    if (current.includes('(tla+)')) break;
+  }
+  const results = [];
+  for (const lesson of REPL_LESSONS) {
+    const before = current;
+    await page.request.post(new URL('/api/repl/input', APP_URL).toString(), { data: { sessionId: sid, input: lesson.expression } });
+    let actual = null;
+    for (let i = 0; i < 50; i++) {
+      await sleep(150);
+      const r = await page.request.get(new URL(`/api/repl/poll?sessionId=${encodeURIComponent(sid)}`, APP_URL).toString());
+      const d = await r.json();
+      current = d.output || '';
+      if (current !== before && stripAnsi(current.slice(before.length)).includes('(tla+)')) {
+        actual = extractReplResult(before, current);
+        break;
+      }
+    }
+    results.push({ id: lesson.id, actual, expected: lesson.expected });
+  }
+  await page.request.post(new URL('/api/repl/close', APP_URL).toString(), { data: { sessionId: sid } });
+  const allOk = results.every((r) => r.actual === r.expected);
+  check('Level 0の10問すべてがREPLで期待結果になる', allOk,
+    allOk ? '10/10' : results.map((r) => `${r.id}:${r.actual}/${r.expected}`).join(' '));
+}
+
+// 13f. Level 0 REPL course UI: progress, wrong/correct judgement, persistence, reset
+await page.locator('.top-actions select').selectOption('counter');
+await page.waitForTimeout(350);
+await page.locator('.course-btn').click();
+await page.waitForSelector('.course-modal');
+await page.getByRole('button', { name: '基礎演習（REPL）', exact: true }).click();
+await page.waitForSelector('.repl-course-modal');
+await page.waitForFunction(
+  () => /接続中/.test(document.querySelector('.repl-badge')?.textContent || ''),
+  null, { timeout: 30000 },
+);
+check('基礎演習モーダルに10問が並ぶ',
+  (await page.locator('.repl-lesson').count()) === REPL_LESSONS.length,
+  `lessons=${await page.locator('.repl-lesson').count()}`);
+await page.locator('.repl-exercise-input').fill('FALSE');
+await page.getByRole('button', { name: '実行して判定' }).click();
+await page.waitForSelector('.repl-feedback', { timeout: 15000 });
+check('誤った結果では基礎演習が完了にならない',
+  /異なります/.test(await page.locator('.repl-feedback').innerText()) &&
+  /完了 0 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()),
+  await page.locator('.repl-feedback').innerText());
+await page.locator('.repl-exercise-input').fill('TRUE \\/ FALSE');
+await page.getByRole('button', { name: '実行して判定' }).click();
+await page.waitForFunction(
+  () => /正解/.test(document.querySelector('.repl-feedback')?.textContent || ''),
+  null, { timeout: 15000 },
+);
+check('正しい結果で基礎演習が完了になる',
+  /完了 1 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()) &&
+  (await page.locator('.repl-lesson.completed').count()) === 1,
+  await page.locator('.repl-feedback').innerText());
+check('完了後に次のおすすめ問題が表示される',
+  /次のおすすめ/.test(await page.locator('.repl-course-modal .course-toolbar').innerText()),
+  (await page.locator('.repl-course-modal .course-toolbar').innerText()).replace(/\n/g, ' | ').slice(0, 100));
+await page.screenshot({ path: OUT + 'shot-repl-course.png' });
+await page.locator('.repl-course-modal .about-close').click();
+await page.waitForSelector('.repl-course-modal', { state: 'detached' });
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForSelector('.course-btn', { timeout: 15000 });
+await page.locator('.course-btn').click();
+await page.waitForSelector('.course-modal');
+await page.getByRole('button', { name: '基礎演習（REPL）', exact: true }).click();
+await page.waitForSelector('.repl-course-modal');
+await page.waitForFunction(
+  () => /接続中/.test(document.querySelector('.repl-badge')?.textContent || ''),
+  null, { timeout: 30000 },
+);
+check('基礎演習の進捗がリロード後も保持される',
+  /完了 1 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()),
+  await page.locator('.repl-course-modal .course-progress-text').innerText());
+await page.getByRole('button', { name: '進捗をリセット' }).click();
+await page.waitForTimeout(200);
+check('基礎演習の進捗を独立してリセットできる',
+  /完了 0 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()) &&
+  (await page.locator('.repl-lesson.completed').count()) === 0);
+await page.locator('.repl-course-modal .about-close').click();
+await page.waitForSelector('.repl-course-modal', { state: 'detached' });
 
 check('ブラウザコンソールエラーなし', consoleErrors.length === 0 && badResponses.length === 0,
   `${consoleErrors.slice(0, 3).join(' / ')} || HTTP: ${badResponses.slice(0, 3).join(' / ')}`);

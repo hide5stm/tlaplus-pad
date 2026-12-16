@@ -3,13 +3,15 @@ import { forceLinting } from '@codemirror/lint';
 import { zipSync, strToU8 } from 'fflate';
 import {
   createEditor, setDoc, goToOffset, formatView, indentMoreView, indentLessView,
-  toggleCommentView, openSearchView,
+  toggleCommentView, openSearchView, setUnicodeDisplay as setEditorUnicodeDisplay, convertViewNotation,
 } from './editor.js';
 import { tlaLanguage, makeTlaCompletionSource, cfgCompletionSource, MODULE_NAMES } from './language/tla.js';
 import { cfgLanguage } from './language/cfg.js';
 import { localLint, lineColToOffset } from './analysis.js';
 import { translateWorkspace, lintWorkspace, verify, evaluate, exportLatex } from './api.js';
 import { COURSE, SAMPLES } from './samples.js';
+import SymbolPalette from './learning/SymbolPalette.jsx';
+import ReplCourseModal from './learning/ReplCourseModal.jsx';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
@@ -104,6 +106,7 @@ function defaultPrefs() {
     mode: 'bfs', depth: 100, simulations: 100, dfidDepth: 4, seed: '',
     coverageMin: 0, maxSetSize: 0, checkDeadlock: true,
     continueOnViolation: false, diffTrace: false, dumpGraph: false, emacsMode: true,
+    unicodeDisplay: false, unicodeAutoInput: false, symbolNotation: 'ascii',
     keybindings: { ...DEFAULT_KEYBINDINGS },
   };
 }
@@ -115,6 +118,9 @@ function loadPrefs() {
     return {
       ...defaults,
       ...saved,
+      unicodeDisplay: Boolean(saved.unicodeDisplay),
+      unicodeAutoInput: Boolean(saved.unicodeAutoInput),
+      symbolNotation: saved.symbolNotation === 'unicode' ? 'unicode' : 'ascii',
       keybindings: normalizeKeybindings(saved.keybindings),
     };
   } catch {
@@ -137,8 +143,19 @@ const COURSE_EXPECTED_LABELS = {
   deadlock: '✕ デッドロック',
 };
 
+const PROVENANCE_LABELS = {
+  original: '独自実装（教育用モデル）',
+  adapted: '既存モデルを改変',
+  'third-party': '第三者提供',
+  unverified: '出所未確認',
+};
+
 function courseExpectedLabel(expected) {
   return COURSE_EXPECTED_LABELS[expected] || expected;
+}
+
+function provenanceLabel(provenance) {
+  return PROVENANCE_LABELS[provenance] || provenance || '未記載';
 }
 
 function loadCourseProgress() {
@@ -270,6 +287,9 @@ export default function App() {
   const [diffTrace, setDiffTrace] = useState(initialPrefs.diffTrace);
   const [dumpGraph, setDumpGraph] = useState(initialPrefs.dumpGraph);
   const [emacsMode, setEmacsMode] = useState(initialPrefs.emacsMode);
+  const [unicodeDisplay, setUnicodeDisplay] = useState(Boolean(initialPrefs.unicodeDisplay));
+  const [unicodeAutoInput, setUnicodeAutoInput] = useState(Boolean(initialPrefs.unicodeAutoInput));
+  const [symbolNotation, setSymbolNotation] = useState(initialPrefs.symbolNotation || 'ascii');
   const [keybindings, setKeybindings] = useState(initialPrefs.keybindings);
   const [history, setHistory] = useState([]);
   const [selectedRun, setSelectedRun] = useState(null);
@@ -281,6 +301,9 @@ export default function App() {
   const [showBatch, setShowBatch] = useState(false);
   const [showCourse, setShowCourse] = useState(false);
   const [showRepl, setShowRepl] = useState(false);
+  const [showReplCourse, setShowReplCourse] = useState(false);
+  const [replInitial, setReplInitial] = useState('');
+  const [showPalette, setShowPalette] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
   const [courseProgress, setCourseProgress] = useState(loadCourseProgress);
   const [batchJobs, setBatchJobs] = useState([]);
@@ -320,6 +343,12 @@ export default function App() {
   const dragging = useRef(false);
   const runLogRef = useRef([]);
   const emacsModeRef = useRef(emacsMode);
+  const unicodeDisplayRef = useRef(unicodeDisplay);
+  const unicodeAutoInputRef = useRef(unicodeAutoInput);
+  const openReplWithExpression = useCallback((expr) => {
+    setReplInitial(expr || '');
+    setShowRepl(true);
+  }, []);
 
   const activeFile = files.find((f) => f.id === activeId) || files[0];
   const mainFile = files.find((f) => f.id === mainId && f.name.endsWith('.tla'))
@@ -357,7 +386,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.7.0';
+  const studioVersion = versions?.studio || '0.8.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -371,6 +400,10 @@ export default function App() {
   useEffect(() => { mainIdRef.current = mainId; }, [mainId]);
   useEffect(() => { cfgIdRef.current = cfgId; }, [cfgId]);
   useEffect(() => { emacsModeRef.current = emacsMode; }, [emacsMode]);
+  useEffect(() => {
+    unicodeDisplayRef.current = unicodeDisplay;
+    unicodeAutoInputRef.current = unicodeAutoInput;
+  }, [unicodeDisplay, unicodeAutoInput]);
 
   useEffect(() => {
     try {
@@ -384,10 +417,12 @@ export default function App() {
     localStorage.setItem(LS_PREFS, JSON.stringify({
       sample, workers, timeoutSec, memoryMb, diskMb, backend, apalacheLength, mode, depth, simulations, dfidDepth, seed,
       coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
+      unicodeDisplay, unicodeAutoInput, symbolNotation,
       keybindings,
     }));
   }, [sample, workers, timeoutSec, memoryMb, diskMb, backend, apalacheLength, mode, depth, simulations, dfidDepth, seed,
-    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode, keybindings]);
+    coverageMin, maxSetSize, checkDeadlock, continueOnViolation, diffTrace, dumpGraph, emacsMode,
+    unicodeDisplay, unicodeAutoInput, symbolNotation, keybindings]);
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -506,6 +541,9 @@ export default function App() {
           onReferences: isCfg ? null : (v, pos) => referencesRef.current?.(v, file.id, pos),
           onRename: isCfg ? null : (v, pos) => renameRef.current?.(v, file.id, pos),
           emacsEnabled: () => emacsModeRef.current,
+          unicodeDisplay: unicodeDisplayRef.current,
+          unicodeAutoInput: () => unicodeAutoInputRef.current,
+          onTryRepl: openReplWithExpression,
           onChange: (value) => updateFileContent(file.id, value),
             onCursor: (c) => {
               if (activeIdRef.current === file.id) setCursor(c);
@@ -539,7 +577,7 @@ export default function App() {
     if (activeEntry) {
       requestAnimationFrame(() => activeEntry.view.requestMeasure());
     }
-  }, [files, activeId, updateFileContent]);
+  }, [files, activeId, updateFileContent, openReplWithExpression]);
 
   // Destroy all editors when the component unmounts (including HMR remounts).
   useEffect(() => {
@@ -563,6 +601,7 @@ export default function App() {
       readOnly: true,
       emacsEnabled: () => emacsModeRef.current,
     });
+    if (unicodeDisplayRef.current) setEditorUnicodeDisplay(transViewRef.current, true);
     return () => {
       transViewRef.current?.destroy();
       transViewRef.current = null;
@@ -572,6 +611,13 @@ export default function App() {
   useEffect(() => {
     setDoc(transViewRef.current, translated);
   }, [translated]);
+
+  useEffect(() => {
+    for (const entry of editorsRef.current.values()) {
+      setEditorUnicodeDisplay(entry.view, unicodeDisplay);
+    }
+    if (transViewRef.current) setEditorUnicodeDisplay(transViewRef.current, unicodeDisplay);
+  }, [unicodeDisplay, files, activeId]);
 
   useEffect(() => {
     if (rightTab === 'translated') {
@@ -1820,14 +1866,70 @@ export default function App() {
     fn(view, activeIdRef.current);
   };
 
+  const openRepl = () => {
+    setReplInitial('');
+    setShowRepl(true);
+  };
+
+  const toggleUnicodeDisplay = () => {
+    const next = !unicodeDisplay;
+    setUnicodeDisplay(next);
+    setStatus({
+      kind: 'idle',
+      message: next ? 'Unicode表示をオンにしました（文書は変更しません）' : 'Unicode表示をオフにしました',
+    });
+  };
+
+  const convertNotation = (direction) => {
+    withActiveEditor((view) => {
+      const result = convertViewNotation(view, direction, { selectionOnly: true });
+      if (!result.changed) {
+        setStatus({
+          kind: 'idle',
+          message: result.readOnly
+            ? '読み取り専用エディタでは記号を変換できません'
+            : '変換対象の記号がありません',
+        });
+        return;
+      }
+      setStatus({
+        kind: 'ok',
+        message: direction === 'ascii-to-unicode'
+          ? `Unicode記号に変換しました（${result.count} 箇所）`
+          : `ASCII記号に正規化しました（${result.count} 箇所）`,
+      });
+    });
+  };
+
+  const insertFromPalette = (text) => {
+    const view = activeEditorView();
+    if (!view) {
+      setStatus({ kind: 'error', message: '挿入先のエディタがありません' });
+      return;
+    }
+    if (activeFile?.name?.endsWith('.cfg')) {
+      setStatus({ kind: 'error', message: 'TLA+ ファイルを選択してから記号を挿入してください' });
+      return;
+    }
+    view.dispatch(view.state.replaceSelection(text));
+    view.focus();
+    setShowPalette(false);
+    setStatus({ kind: 'ok', message: `${text} を挿入しました` });
+  };
+
   const paletteCommands = [
     { id: 'run', group: '実行', label: '検証実行', hint: 'Ctrl+Enter', run: onRun, disabled: running },
     { id: 'batch', group: '実行', label: 'バッチ検証を開く', run: openBatch, disabled: running || batchRunning },
     { id: 'course', group: '学習', label: '例題コースを開く', run: () => setShowCourse(true) },
+    { id: 'repl-course', group: '学習', label: '基礎演習（REPL）を開く', run: () => setShowReplCourse(true) },
     { id: 'debug', group: '実行', label: 'TLC デバッガーを開く', run: () => setShowDebug(true), disabled: running || batchRunning },
     { id: 'repl', group: '実行', label: 'TLA+ REPL を開く', run: () => setShowRepl(true) },
     { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
     { id: 'lint', group: '実行', label: 'SANY Lint', run: onLint, disabled: !!busy || running },
+    { id: 'symbol-palette', group: '編集', label: '記号パレットを開く', run: () => setShowPalette(true) },
+    { id: 'toggle-unicode-display', group: '表示', label: 'Unicode表示を切り替え', run: toggleUnicodeDisplay },
+    { id: 'convert-unicode', group: '編集', label: 'Unicode記号に変換', run: () => convertNotation('ascii-to-unicode') },
+    { id: 'convert-ascii', group: '編集', label: 'ASCII記号に正規化', run: () => convertNotation('unicode-to-ascii') },
     { id: 'format-doc', group: '編集', label: 'ドキュメントを整形', hint: formatKeySpec(keybindings.format), run: () => withActiveEditor((view) => { formatView(view); setStatus({ kind: 'idle', message: '整形しました' }); }) },
     { id: 'format-selection', group: '編集', label: '選択範囲を整形', run: () => withActiveEditor((view) => { formatView(view, { selectionOnly: true }); setStatus({ kind: 'idle', message: '選択範囲を整形しました' }); }) },
     { id: 'indent-more', group: '編集', label: 'インデントを増やす', run: () => withActiveEditor((view) => indentMoreView(view)) },
@@ -1952,7 +2054,10 @@ export default function App() {
         <button className="tool" onClick={() => setShowDebug(true)} disabled={running || batchRunning} title="TLC デバッガーで状態をステップ実行">
           デバッグ
         </button>
-        <button className="tool" onClick={() => setShowRepl(true)} title="TLA+ 定数式を REPL で評価">
+        <button className="tool" onClick={() => setShowPalette(true)} title="記号パレットから演算子を挿入">
+          記号
+        </button>
+        <button className="tool" onClick={openRepl} title="TLA+ 定数式を REPL で評価">
           REPL
         </button>
         <button className="tool" onClick={exportLatexFile} disabled={!!busy || running} title="検証対象モジュールを LaTeX (.tex) でエクスポート">
@@ -1983,6 +2088,8 @@ export default function App() {
           diffTrace={diffTrace} setDiffTrace={setDiffTrace}
           dumpGraph={dumpGraph} setDumpGraph={setDumpGraph}
           emacsMode={emacsMode} setEmacsMode={setEmacsMode}
+          unicodeDisplay={unicodeDisplay} setUnicodeDisplay={setUnicodeDisplay}
+          unicodeAutoInput={unicodeAutoInput} setUnicodeAutoInput={setUnicodeAutoInput}
           onOpenKeybindings={() => setShowKeybindings(true)}
           onClose={() => setShowOptions(false)}
         />
@@ -2064,6 +2171,14 @@ export default function App() {
                 <span className="dot">·</span>
                 <span>Ln {cursor.line}, Col {cursor.col}</span>
                 <div className="spacer" />
+                <button
+                  className={`status-toggle ${unicodeDisplay ? 'on' : ''}`}
+                  onClick={toggleUnicodeDisplay}
+                  title="ASCII 記号を Unicode で表示（文書は変更しません）"
+                  aria-pressed={unicodeDisplay}
+                >
+                  Unicode表示 {unicodeDisplay ? 'ON' : 'OFF'}
+                </button>
                 <span>{activeIsCfg ? 'TLC 設定' : pluscalInWorkspace ? 'PlusCal → TLA+ 自動変換' : 'TLA+ モジュール'}</span>
               </div>
             </div>
@@ -2296,8 +2411,24 @@ export default function App() {
         </section>
       </main>
 
+      {showPalette && (
+        <SymbolPalette
+          notation={symbolNotation}
+          onChangeNotation={setSymbolNotation}
+          onInsert={insertFromPalette}
+          onClose={() => setShowPalette(false)}
+        />
+      )}
       {showRepl && (
-        <ReplModal options={runOptions()} onClose={() => setShowRepl(false)} />
+        <ReplModal
+          options={runOptions()}
+          initialInput={replInitial}
+          onClose={() => { setShowRepl(false); setReplInitial(''); }}
+          onOpenCourse={() => { setShowRepl(false); setReplInitial(''); setShowReplCourse(true); }}
+        />
+      )}
+      {showReplCourse && (
+        <ReplCourseModal options={runOptions()} onClose={() => setShowReplCourse(false)} />
       )}
       {showDebug && (
         <DebuggerModal
@@ -2317,6 +2448,7 @@ export default function App() {
           onLoad={loadCourseExample}
           onRun={runCourseExample}
           onResetProgress={resetCourseProgress}
+          onOpenReplCourse={() => { setShowCourse(false); setShowReplCourse(true); }}
           onClose={() => setShowCourse(false)}
         />
       )}
@@ -2401,6 +2533,7 @@ function OptionsBar({
   diskMb, setDiskMb, limits, onPreset,
   checkDeadlock, setCheckDeadlock, continueOnViolation, setContinueOnViolation,
   diffTrace, setDiffTrace, dumpGraph, setDumpGraph, emacsMode, setEmacsMode,
+  unicodeDisplay, setUnicodeDisplay, unicodeAutoInput, setUnicodeAutoInput,
   onOpenKeybindings, onClose,
 }) {
   const maxMemory = limits?.maxMemoryMb || 8192;
@@ -2512,6 +2645,14 @@ function OptionsBar({
       <label className="check" title="Ctrl-n がブラウザに奪われる場合は Alt-n / Alt-p を使用してください">
         <input type="checkbox" checked={emacsMode} onChange={(e) => setEmacsMode(e.target.checked)} />
         Emacs キーバインド
+      </label>
+      <label className="check" title="\/ などを ∨ と表示します（文書の内容は ASCII のまま）">
+        <input type="checkbox" checked={unicodeDisplay} onChange={(e) => setUnicodeDisplay(e.target.checked)} />
+        Unicode表示
+      </label>
+      <label className="check" title="演算子の後ろに空白や区切りを入力すると Unicode 記号に変換します">
+        <input type="checkbox" checked={unicodeAutoInput} onChange={(e) => setUnicodeAutoInput(e.target.checked)} />
+        Unicode自動入力
       </label>
       <span className="options-limit-note" title="サーバー / コンテナ側の上限">
         上限: heap {maxMemory}MB · timeout {maxTimeout}s · disk {maxDisk}MB · trace {maxTraceStates.toLocaleString()} 状態
@@ -3176,10 +3317,10 @@ function HistoryPanel({
   );
 }
 
-function ReplModal({ options, onClose }) {
+function ReplModal({ options, onClose, initialInput = '', onOpenCourse = null }) {
   const [sessionId, setSessionId] = useState(null);
   const [output, setOutput] = useState('');
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialInput || '');
   const [alive, setAlive] = useState(true);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState('');
@@ -3307,6 +3448,11 @@ function ReplModal({ options, onClose }) {
             {starting ? '起動中…' : alive ? '接続中' : '終了'}
           </span>
           <span className="repl-hint">式を入力して Enter で評価</span>
+          {onOpenCourse && (
+            <button className="tool repl-course-link" onClick={onOpenCourse} title="REPL の基礎演習を開く">
+              基礎演習
+            </button>
+          )}
         </div>
         {error && <div className="repl-error">{error}</div>}
         <pre className="repl-output" ref={outputRef}>{output || (starting ? 'REPL を起動しています…' : '')}</pre>
@@ -3542,7 +3688,7 @@ function DebuggerModal({ payload, onClose }) {
   );
 }
 
-function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClose }) {
+function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpenReplCourse, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -3579,6 +3725,11 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClos
           <span className="course-progress-text">完了 {completedCount} / {COURSE.length}</span>
           <div className="course-progress-bar" aria-label="コース進捗"><i style={{ width: `${pct}%` }} /></div>
           <div className="spacer" />
+          {onOpenReplCourse && (
+            <button className="tool" onClick={onOpenReplCourse} title="REPL で論理・集合・関数の基礎演習を行う">
+              基礎演習（REPL）
+            </button>
+          )}
           <button className="tool" onClick={onResetProgress} disabled={running || completedCount === 0}>
             進捗をリセット
           </button>
@@ -3608,6 +3759,7 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClos
                 <div className="course-card-head">
                   <span className="course-chapter">{item.chapter}</span>
                   <span className="course-level">{item.level}</span>
+                  {item.meta?.license && <span className="course-license" title="例題のライセンス">{item.meta.license}</span>}
                   <span className={`course-expected ${item.expected}`}>{courseExpectedLabel(item.expected)}</span>
                 </div>
                 <h3>{completed && <span className="course-check">✓</span>}{item.title}</h3>
@@ -3615,6 +3767,21 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onClos
                 <div className="course-concepts">
                   {item.concepts.map((c) => <span key={c}>{c}</span>)}
                 </div>
+                {item.meta && (
+                  <details className="course-meta">
+                    <summary>出所・ライセンス・制約</summary>
+                    <dl>
+                      <dt>ライセンス</dt>
+                      <dd>{item.meta.license}</dd>
+                      <dt>出所</dt>
+                      <dd>{provenanceLabel(item.meta.provenance)}{item.meta.provenanceNote ? ` — ${item.meta.provenanceNote}` : ''}</dd>
+                      <dt>参考</dt>
+                      <dd>{(item.meta.references || []).join(' / ')}</dd>
+                      <dt>制約</dt>
+                      <dd>{item.meta.limitations}</dd>
+                    </dl>
+                  </details>
+                )}
                 <div className="course-actions">
                   <span className={`course-state ${completed ? 'done' : ''}`}>{completed ? '✓ 完了' : '未完了'}</span>
                   <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>
@@ -3884,7 +4051,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.7.0';
+  const studio = v?.studio || '0.8.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],

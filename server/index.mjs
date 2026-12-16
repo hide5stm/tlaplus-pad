@@ -21,6 +21,7 @@ import { requestAbortSignal } from './request-signal.mjs';
 import { createReplSession } from './repl.mjs';
 import { createDebugSession } from './debug.mjs';
 import { evaluateExpression } from './eval.mjs';
+import { convertUnicodeToAscii } from '../shared/tla-unicode.js';
 import {
   DEFAULT_CFG, attachFiles, collectWorkspace, moduleToFile, translateAll, writeTlaFiles,
 } from './workspace.mjs';
@@ -675,7 +676,14 @@ app.post('/api/export-latex', async (req, res) => {
   let dir;
   try {
     dir = await makeRunDir();
-    await writeTlaFiles(dir, ws.files);
+    // tla2tex only understands ASCII operators. Normalize Unicode aliases
+    // back to ASCII for the generated LaTeX run, leaving the workspace and
+    // source files untouched.
+    const texFiles = new Map();
+    for (const [name, content] of ws.files) {
+      texFiles.set(name, name.endsWith('.tla') ? convertUnicodeToAscii(content, { skipCommentsAndStrings: true }) : content);
+    }
+    await writeTlaFiles(dir, texFiles);
     const outBase = path.basename(ws.main, '.tla');
     const result = await runJvm('tla2tex.TLA', ['-out', outBase, ws.main], {
       runDir: dir,

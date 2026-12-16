@@ -1,5 +1,7 @@
 import { StreamLanguage } from '@codemirror/language';
 import { visibleBindings } from '../scopes.js';
+import { TLA_UNICODE_OPERATORS } from '../../../shared/tla-unicode.js';
+import { lookupSymbol, symbolInfoText, symbolCompletionOptions } from '../learning/symbols.js';
 
 // ---------------------------------------------------------------------------
 // Tokenizer (highlighting)
@@ -22,6 +24,8 @@ const KEYWORDS = [
 
 const ATOMS = ['TRUE', 'FALSE', 'BOOLEAN', 'STRING'];
 
+const UNICODE_OPERATORS = [...new Set(TLA_UNICODE_OPERATORS.map((p) => p.unicode))];
+
 const OPERATORS = [
   // long symbolic operators first
   '\\sqsupseteq', '\\sqsubseteq', '\\subseteq', '\\supseteq', '\\setminus', '\\sqsupset',
@@ -36,6 +40,7 @@ const OPERATORS = [
   // ASCII
   '<=>', '=>', '=<', '|->', '->', '<-', '~>', '/\\', '\\/', '[]', '<>', '==',
   '/=', '##', '..', '...', ':>', '@@', ':=', '::=', '+=', '-=', '++',
+  ...UNICODE_OPERATORS,
 ];
 
 const HEADER_RE = /^(?:-{4,}|={4,})/;
@@ -108,24 +113,6 @@ export const MODULE_NAMES = [
   'Randomization', 'Json', 'IOUtils', 'CSV', 'SVG', 'Bitwise', 'Folds', 'TLCExt',
 ];
 
-const SYMBOLS = [
-  ['\\in', '∈  (要素である)'], ['\\notin', '∉  (要素でない)'], ['\\subseteq', '⊆  (部分集合)'],
-  ['\\subset', '⊂'], ['\\supseteq', '⊇'], ['\\cup', '∪  (和集合)'], ['\\cap', '∩  (積集合)'],
-  ['\\union', '和集合 (∪)'], ['\\intersect', '積集合 (∩)'], ['\\setminus', '差集合'],
-  ['\\A', '∀  (全称量化)'], ['\\E', '∃  (存在量化)'], ['\\AA', '∀ (TLA+ 形式)'], ['\\EE', '∃ (TLA+ 形式)'],
-  ['\\/', '∨  (論理和)'], ['/\\', '∧  (論理積)'], ['~', '¬  (否定)'], ['=>', '⇒  (含意)'],
-  ['<=>', '⇔  (同値)'], ['\\equiv', '≡'], ['=', '='], ['/=', '≠'], ['#', '≠'],
-  ['\\leq', '≤'], ['\\geq', '≥'], ['<', '<'], ['>', '>'],
-  ['[]', '□  (常に)'], ['<>', '◇  (いつか)'], ['~>', '⇝  (リードsto)'], ['ENABLED', 'ENABLED A  (実行可能)'],
-  ['UNCHANGED', 'UNCHANGED x  (変化しない)'],
-  ['|->', '↦  (関数/レコード)'], ['[A]_v', 'スティッタリング', '<<A>>_v'],
-  ['<<', 'タプル開始'], ['>>', 'タプル終了'],
-  ['EXCEPT', '関数更新: [f EXCEPT ![x] = v]'],
-  ['\\o', '∘  (連接)'], ['\\div', '整数除算'], ['\\mod', '剰余'], ['^', 'べき乗'],
-  ['..', 'a..b  (整数区間)'], [':>', 'レコード追加'], ['@@', '関数合成'],
-  ['DOMAIN', 'DOMAIN f'], ['SUBSET', 'SUBSET S'], ['UNION', 'UNION S'], ['CHOOSE', 'CHOOSE x \\in S : P(x)'],
-];
-
 const TLA_KEYWORD_COMPLETIONS = [
   ['MODULE', '---- MODULE Name ----'], ['EXTENDS', 'EXTENDS Integers, TLC'],
   ['CONSTANT', 'CONSTANT N'], ['VARIABLE', 'VARIABLE x'], ['ASSUME', 'ASSUME N \\in Nat'],
@@ -152,43 +139,6 @@ const PCAL_KEYWORD_COMPLETIONS = [
   ['atomic', 'atomic {'],
   ['define', 'define {\n  \n}'],
 ];
-
-const STD_OPERATORS = {
-  TLC: {
-    Print: 'Print(out, val) — 値を出力', Assert: 'Assert(P, msg) — 表明', ToString: 'ToString(v)',
-    JavaTime: 'JavaTime — 現在時刻', Permutations: 'Permutations(S) — 順列', SortSeq: 'SortSeq(S, Op)',
-    Sort: 'Sort(S, Op)', RandomElement: 'RandomElement(S)', TLCEval: 'TLCEval(e)',
-  },
-  Integers: {
-    Int: 'Int — 整数全体', '..': 'a..b — 整数区間', '%': 'a % b — 剰余', '\\div': 'a \\div b — 整数除算',
-    '^': 'a ^ b — べき乗',
-  },
-  Naturals: { Nat: 'Nat — 自然数全体' },
-  Sequences: {
-    Len: 'Len(seq)', Append: 'Append(seq, e)', Head: 'Head(seq)', Tail: 'Tail(seq)',
-    SubSeq: 'SubSeq(seq, m, n)', SelectSeq: 'SelectSeq(seq, Test)', Seq: 'Seq(S) — 有限列全体',
-    '\\o': 's \\o t — 連接', Flatten: 'Flatten(seq)', Reverse: 'Reverse(seq)',
-  },
-  FiniteSets: {
-    IsFiniteSet: 'IsFiniteSet(S)', Cardinality: 'Cardinality(S) — 要素数',
-    FoldSet: 'FoldSet(Op, base, S)', FoldLeft: 'FoldLeft(Op, base, seq)',
-  },
-  Bags: {
-    Bag: 'Bag(S)', Copies: 'Copies(e, n)', BagUnion: 'BagUnion(b1, b2)', BagIn: 'e \\in b',
-  },
-  Randomization: { RandomElement: 'RandomElement(S)' },
-  Json: { ToJson: 'ToJson(v)', FromJson: 'FromJson(s)', JsonSerialize: 'JsonSerialize(v)' },
-  IOUtils: { Assert: 'Assert(P, msg)', PrintT: 'PrintT(v)' },
-  CSV: { ToCSV: 'ToCSV(records)' },
-  Bitwise: { BitwiseAnd: 'BitwiseAnd(a, b)', BitwiseOr: 'BitwiseOr(a, b)' },
-};
-
-const OPERATOR_DOCS = {};
-for (const mod of Object.keys(STD_OPERATORS)) {
-  for (const [name, doc] of Object.entries(STD_OPERATORS[mod])) {
-    OPERATOR_DOCS[name] = `${mod}: ${doc}`;
-  }
-}
 
 const ALL_KEYWORDS = new Set([...KEYWORDS, ...ATOMS]);
 const MODULE_KEYWORDS = new Set(['SPECIFICATION', 'INIT', 'NEXT', 'INVARIANT', 'PROPERTY',
@@ -318,14 +268,7 @@ export function makeTlaCompletionSource(getContext) {
     for (const kw of ['TRUE', 'FALSE', 'BOOLEAN', 'STRING']) {
       push({ label: kw, type: 'atom' });
     }
-    for (const [label, detail] of SYMBOLS) {
-      push({ label, type: 'operator', detail, info: detail });
-    }
-    for (const mod of Object.keys(STD_OPERATORS)) {
-      for (const [op, doc] of Object.entries(STD_OPERATORS[mod])) {
-        push({ label: op, type: 'function', detail: doc, info: `EXTENDS ${mod}\n${doc}` });
-      }
-    }
+    for (const opt of symbolCompletionOptions()) push(opt);
 
     return {
       from: word ? word.from : context.pos,
@@ -378,28 +321,11 @@ export function cfgCompletionSource(getSpecText) {
 // Hover documentation
 // ---------------------------------------------------------------------------
 
-const HOVER_DOCS = {
-  '\\in': '`x \\in S` — x は集合 S の要素',
-  '\\notin': '`x \\notin S` — x は S の要素ではない',
-  '\\subseteq': '`A \\subseteq B` — A は B の部分集合',
-  '\\cup': '`A \\cup B` — 和集合',
-  '\\cap': '`A \\cap B` — 積集合',
-  '\\A': '`\\A x \\in S : P(x)` — 全称量化',
-  '\\E': '`\\E x \\in S : P(x)` — 存在量化',
-  '[]': '`[]P` — 常に P（時相演算子）',
-  '<>': '`<>P` — いつか P',
-  '~>': '`P ~> Q` — P が起こればいつか Q',
-  '|->': '`x |-> e` — 関数/レコードのマッピング',
-  EXCEPT: '`[f EXCEPT ![x] = v]` — 関数の更新',
-  UNCHANGED: '`UNCHANGED x` — x が変化しない',
-  ENABLED: '`ENABLED A` — アクション A が実行可能',
-  Print: 'TLC: `Print(out, val)` — val を出力して返す',
-  Len: 'Sequences: `Len(seq)` — 列の長さ',
-  Cardinality: 'FiniteSets: `Cardinality(S)` — 有限集合の要素数',
-};
-
 export function hoverForWord(word) {
-  const doc = HOVER_DOCS[word] || OPERATOR_DOCS[word];
-  if (!doc) return null;
-  return doc;
+  const entry = lookupSymbol(word);
+  return entry ? symbolInfoText(entry) : null;
+}
+
+export function hoverEntryForToken(token) {
+  return lookupSymbol(token);
 }

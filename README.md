@@ -20,8 +20,10 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 | **検証バックエンド** | TLC（BFS / Simulation / DFS）と Apalache（有界シンボリック・digest 固定イメージ）。エンジン切替、型診断、ITF 反例トレース |
 | **TLC オプション** | BFS / Simulation / DFS、深さ・試行回数・seed、カバレッジ、デッドロック検査、違反後の継続、差分トレース、maxSetSize、ディスク上限 |
 | **バッチ検証** | 複数の `.cfg`・検証対象・オプションプロファイルを一括実行し、結果マトリクス表示。各実行は履歴に保存 |
-| **例題コース** | Counter / Peterson / 食事する哲学者（デッドロックと解決）/ ビザンチン将軍（背叛・忠実）を期待結果つきで切り替えて実行 |
-| **デバッガー / REPL** | TLC の `-debugger` をステップ実行（続行 / 次へ / ステップイン / ステップアウト、変数・トレース表示）。`tlc2.REPL` で定数式を対話評価 |
+| **例題コース** | Counter / Peterson / 食事する哲学者（デッドロックと解決）/ ビザンチン将軍（背叛・忠実）を期待結果つきで切り替えて実行。出所・ライセンス・制約メタデータを表示 |
+| **デバッガー / REPL** | TLC の `-debugger` をステップ実行（続行 / 次へ / ステップイン / ステップアウト、変数・トレース表示）。`tlc2.REPL` で定数式を対話評価。REPL 基礎演習（Level 0・10問） |
+| **学習支援** | 記号辞典を共通データ化。記号 Hover（数学表記・意味・C/Python 対比・真理値表・例・関連・REPLで試す）、検索可能な記号パレット（ASCII / Unicode 挿入） |
+| **Unicode 対応** | `∨` `∧` `∀` `∈` などの Unicode 演算子をハイライト・Hover・整形・Lint・検証・REPL で対応。文書を変えない Unicode 表示、ASCII ↔ Unicode 変換コマンド、任意の自動入力 |
 | **LaTeX エクスポート** | `tla2tex` で現在のモジュールを `.tex` としてダウンロード（PDF 化は TeX 環境で実施） |
 | **大規模モデル** | 実行プリセット（標準 / 大規模 BFS / Simulation / DFS）、heap・timeout・disk 上限、トレース要約、サイジングガイド |
 | **式の評価** | 定数式や初期状態の変数を TLC で評価し、結果をモデルタブに表示 |
@@ -46,6 +48,8 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docs/apalache.md        # Apalache バックエンド
 ├── docs/batch.md           # バッチ検証
 ├── docs/course.md          # 例題コース
+├── docs/learning.md        # 記号辞典・Hover・パレット・Unicode・REPL 演習
+├── shared/tla-unicode.js   # ASCII ↔ Unicode 演算子対応表（フロント・API 共用）
 ├── docs/tools.md           # デバッガー・REPL・LaTeX エクスポート
 ├── docs/tla-tools-source.md # TLA+ Tools の固定ミラーと更新手順
 ├── scripts/
@@ -148,7 +152,7 @@ export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
 npm run docker:up
 ```
 
-詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。CI でも rootless Docker を起動し、socket-proxy 経由の Compose smoke test と E2E 94 項目を実行しています。
+詳細は [`docs/rootless-docker.md`](docs/rootless-docker.md) を参照してください。CI でも rootless Docker を起動し、socket-proxy 経由の Compose smoke test と E2E 150 項目を実行しています。
 
 ### Rootless Podman
 
@@ -159,7 +163,7 @@ systemctl --user enable --now podman.socket
 npm run podman:up
 ```
 
-Pad コンテナ内の Docker CLI は Docker 互換 API クライアントとして socket-proxy 経由で Podman API に接続します。CI でも rootless Podman 上で smoke test と E2E 94 項目を実行しています。詳細と切替手順は [`docs/podman.md`](docs/podman.md) を参照してください。
+Pad コンテナ内の Docker CLI は Docker 互換 API クライアントとして socket-proxy 経由で Podman API に接続します。CI でも rootless Podman 上で smoke test と E2E 150 項目を実行しています。詳細と切替手順は [`docs/podman.md`](docs/podman.md) を参照してください。
 
 **注意:** `socket-proxy` は Docker 互換 API の一部を制限しますが、コンテナ作成権限は残るため、Pad が侵害された場合の影響を完全には排除できません。信頼できるローカル環境でのみ使用し、インターネットへ直接公開しないでください。知人と共有する場合は SSH トンネルや Tailscale を利用してください。
 
@@ -287,7 +291,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.7.0` を常時表示
+- ヘッダーのタイトル横に `v0.8.0` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / コンテナエンジン・イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、コンテナエンジン / イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 
