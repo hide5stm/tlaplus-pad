@@ -197,6 +197,19 @@
 - [x] 回帰テスト追加（Web 33 / E2E 152）とドキュメント更新
 - [x] バージョン 0.8.1 / タグ / Release
 
+## v0.9.0（対応済み）
+
+- [x] 例題・コース・REPL 演習・対比ガイドを `examples/` の外部ファイルへ移行
+- [x] `examples/manifest.json` と例題ごとの `manifest.json` / `.tla` / `.cfg` / 日英 README / LICENSE を追加
+- [x] `scripts/build-examples.mjs` で外部データを検証し `examples.generated.js` を生成
+- [x] `samples.js` / `repl-lessons.js` を生成データ利用へ変更し既存エクスポートと保存キーを維持
+- [x] C / PlusCal / TLA+ 対比ガイド（3例・外部 JSON・モーダル UI・コマンドパレット）
+- [x] 状態機械・有界バッファ教材（SimpleCounter / TrafficLight / ProducerConsumer）を章 08〜10 に追加
+- [x] コースを全10章に更新し、E2E・単体テスト・ドキュメント・README を更新
+- [x] Docker アプリイメージのビルドに `examples/` を追加
+- [x] 単体テスト（Server 35 / Web 35 / Emacs 5）と E2E 157 項目
+- [x] バージョン 0.9.0 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

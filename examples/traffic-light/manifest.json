@@ -1,0 +1,23 @@
+{
+  "id": "traffic-light",
+  "chapter": "09",
+  "title": "信号機の安全性",
+  "level": "初級",
+  "goal": "2方向の信号機が同時に青・黄にならない安全性を、状態遷移と不変条件で確認します。",
+  "expected": "success",
+  "concepts": [
+    "状態遷移",
+    "安全性",
+    "不変条件"
+  ],
+  "sampleName": "TrafficLight（信号機の安全）",
+  "spec": "TrafficLight.tla",
+  "cfg": "TrafficLight.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "TLA+ Pad の状態機械教材としてリポジトリ内で新規作成した信号機モデル。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Leslie Lamport, Specifying Systems (2002) — 状態遷移と安全性の基礎"
+  ],
+  "limitations": "2方向・固定サイクルの教育用信号機です。歩行者信号、時間制約、故障時のフェイルセーフは扱いません。"
+}

@@ -84,9 +84,9 @@ APP_URL=http://127.0.0.1:8787/ npm run test:e2e
 - podman-compose 1.0.3
 - Podman API 1.41
 
-この環境で rootless 判定、socket-proxy 経由の TLC 実行、E2E 152 項目が成功しています。
+この環境で rootless 判定、socket-proxy 経由の TLC 実行、E2E 157 項目が成功しています。
 GitHub Actions の `podman` ジョブでも同じ手順（rootless Podman + rootless-check +
-compose smoke + E2E 152 項目）を実行しています。
+compose smoke + E2E 157 項目）を実行しています。
 
 ## Docker との切り替え
 

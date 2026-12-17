@@ -806,6 +806,18 @@ const byzantineOk = await verifySample('byzantine-ok');
 check('ビザンチン将軍の忠実司令官で合意が成立する',
   byzantineOk?.ok === true && byzantineOk?.outcome?.kind === 'success',
   byzantineOk?.outcome?.kind);
+const simpleCounter = await verifySample('simple-counter');
+check('状態機械カウンタ例題を検証できる',
+  simpleCounter?.ok === true && simpleCounter?.outcome?.kind === 'success',
+  simpleCounter?.outcome?.kind);
+const trafficLight = await verifySample('traffic-light');
+check('信号機の安全性例題を検証できる',
+  trafficLight?.ok === true && trafficLight?.outcome?.kind === 'success',
+  trafficLight?.outcome?.kind);
+const producerConsumer = await verifySample('producer-consumer');
+check('生産者と消費者の例題を検証できる',
+  producerConsumer?.ok === true && producerConsumer?.outcome?.kind === 'success',
+  producerConsumer?.outcome?.kind);
 
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
@@ -834,7 +846,7 @@ await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const progressText = await page.locator('.course-progress-text').innerText();
 const diningState = await page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' }).locator('.course-state').innerText();
-check('期待結果と一致した例題が完了になる', /完了 1 \/ 7/.test(progressText) && /完了/.test(diningState),
+check('期待結果と一致した例題が完了になる', /完了 1 \/ 10/.test(progressText) && /完了/.test(diningState),
   `${progressText} / ${diningState}`);
 const nextText = await page.locator('.course-next').innerText();
 check('次のおすすめ例題が表示される', /次のおすすめ/.test(nextText) && /状態と不変条件/.test(nextText), nextText.replace(/\n/g, ' | ').slice(0, 100));
@@ -849,11 +861,26 @@ await page.waitForSelector('.course-btn');
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const persistedProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗がリロード後も保持される', /完了 1 \/ 7/.test(persistedProgress), persistedProgress);
+check('例題コースの進捗がリロード後も保持される', /完了 1 \/ 10/.test(persistedProgress), persistedProgress);
 await page.locator('.course-toolbar button', { hasText: '進捗をリセット' }).click();
 const resetProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗をリセットできる', /完了 0 \/ 7/.test(resetProgress), resetProgress);
-await page.locator('.course-modal .about-close').click();
+check('例題コースの進捗をリセットできる', /完了 0 \/ 10/.test(resetProgress), resetProgress);
+await page.locator('.course-modal button', { hasText: '言語対比' }).click();
+await page.waitForSelector('.comparison-modal');
+const comparisonText = await page.locator('.comparison-modal').innerText();
+check('C / PlusCal / TLA+ 対比ガイドが3言語を表示する',
+  /C \/ PlusCal \/ TLA\+ 対比/.test(comparisonText) &&
+  /手続き型コード/.test(comparisonText) && /抽象アルゴリズム/.test(comparisonText) && /状態の関係/.test(comparisonText) &&
+  (await page.locator('.comparison-col').count()) === 3,
+  comparisonText.replace(/\n/g, ' | ').slice(0, 120));
+await page.locator('.comparison-guide-btn', { hasText: '2つの更新' }).click();
+const comparisonSecond = await page.locator('.comparison-content').innerText();
+check('対比ガイドを切り替えると原子的ステップの説明が変わる',
+  /原子的/.test(comparisonSecond) && /x' = x \+ 1/.test(comparisonSecond),
+  comparisonSecond.replace(/\n/g, ' | ').slice(0, 140));
+await page.screenshot({ path: OUT + 'shot-language-comparison.png' });
+await page.keyboard.press('Escape');
+await page.waitForSelector('.comparison-modal', { state: 'detached' });
 
 // --- 12. REPL / TLC debugger / LaTeX export --------------------------------
 await page.getByRole('button', { name: 'REPL', exact: true }).click();

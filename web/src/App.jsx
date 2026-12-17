@@ -12,6 +12,7 @@ import { translateWorkspace, lintWorkspace, verify, evaluate, exportLatex } from
 import { COURSE, SAMPLES } from './samples.js';
 import SymbolPalette from './learning/SymbolPalette.jsx';
 import ReplCourseModal from './learning/ReplCourseModal.jsx';
+import LanguageComparisonModal from './learning/LanguageComparisonModal.jsx';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
@@ -304,6 +305,7 @@ export default function App() {
   const [showReplCourse, setShowReplCourse] = useState(false);
   const [replInitial, setReplInitial] = useState('');
   const [showPalette, setShowPalette] = useState(false);
+  const [showComparison, setShowComparison] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
   const [courseProgress, setCourseProgress] = useState(loadCourseProgress);
   const [batchJobs, setBatchJobs] = useState([]);
@@ -386,7 +388,7 @@ export default function App() {
     || result?.trace?.length
     || 0;
   const versions = healthInfo?.versions;
-  const studioVersion = versions?.studio || '0.8.1';
+  const studioVersion = versions?.studio || '0.9.0';
   const tlaToolsLabel = versions?.tlaTools
     ? `${versions.tlaTools.implementation} (${versions.tlaTools.release})`
     : '—';
@@ -1922,6 +1924,7 @@ export default function App() {
     { id: 'batch', group: '実行', label: 'バッチ検証を開く', run: openBatch, disabled: running || batchRunning },
     { id: 'course', group: '学習', label: '例題コースを開く', run: () => setShowCourse(true) },
     { id: 'repl-course', group: '学習', label: '基礎演習（REPL）を開く', run: () => setShowReplCourse(true) },
+    { id: 'comparison-guide', group: '学習', label: 'C / PlusCal / TLA+ 対比を開く', run: () => setShowComparison(true) },
     { id: 'debug', group: '実行', label: 'TLC デバッガーを開く', run: () => setShowDebug(true), disabled: running || batchRunning },
     { id: 'repl', group: '実行', label: 'TLA+ REPL を開く', run: () => setShowRepl(true) },
     { id: 'translate', group: '実行', label: 'PlusCal を TLA+ に変換', run: onTranslate, disabled: !!busy || running },
@@ -2430,6 +2433,9 @@ export default function App() {
       {showReplCourse && (
         <ReplCourseModal options={runOptions()} onClose={() => setShowReplCourse(false)} />
       )}
+      {showComparison && (
+        <LanguageComparisonModal onClose={() => setShowComparison(false)} />
+      )}
       {showDebug && (
         <DebuggerModal
           payload={{
@@ -2449,6 +2455,7 @@ export default function App() {
           onRun={runCourseExample}
           onResetProgress={resetCourseProgress}
           onOpenReplCourse={() => { setShowCourse(false); setShowReplCourse(true); }}
+          onOpenComparison={() => { setShowCourse(false); setShowComparison(true); }}
           onClose={() => setShowCourse(false)}
         />
       )}
@@ -3692,7 +3699,7 @@ function DebuggerModal({ payload, onClose }) {
   );
 }
 
-function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpenReplCourse, onClose }) {
+function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpenReplCourse, onOpenComparison, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -3732,6 +3739,11 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpen
           {onOpenReplCourse && (
             <button className="tool" onClick={onOpenReplCourse} title="REPL で論理・集合・関数の基礎演習を行う">
               基礎演習（REPL）
+            </button>
+          )}
+          {onOpenComparison && (
+            <button className="tool" onClick={onOpenComparison} title="C / PlusCal / TLA+ の書き方を並べて確認">
+              言語対比
             </button>
           )}
           <button className="tool" onClick={onResetProgress} disabled={running || completedCount === 0}>
@@ -4055,7 +4067,7 @@ function AboutModal({ info, health, onClose }) {
   const docker = info?.docker;
   const engineLabel = docker?.engine === 'podman' ? 'Podman' : 'Docker';
   const limits = info?.limits;
-  const studio = v?.studio || '0.8.1';
+  const studio = v?.studio || '0.9.0';
   const tlaTools = v?.tlaTools;
   const rows = [
     ['TLA+ Pad', `v${studio}`],

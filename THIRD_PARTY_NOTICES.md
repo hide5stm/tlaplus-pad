@@ -39,7 +39,7 @@ The textbook-style examples shipped with TLA+ Pad (Counter, Peterson, Dining
 Philosophers, Byzantine Generals) are educational models created in this
 repository and are distributed under the project's MIT License. They model
 classic problems and algorithms; reference bibliographic information is recorded
-in `web/src/samples.js` and shown in the course modal.
+in `examples/` manifests (and generated into `web/src/learning/examples.generated.js`) and shown in the course modal.
 
 - No textbook prose, figures, or third-party TLA+ source code was intentionally
   copied into these examples. Because an exhaustive similarity audit against

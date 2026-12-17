@@ -14,6 +14,7 @@ import {
 } from '../src/learning/repl.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { COURSE, SAMPLES, EXAMPLE_METADATA, validateExampleMetadata } from '../src/samples.js';
+import { LANGUAGE_GUIDES } from '../src/learning/examples.generated.js';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -246,4 +247,40 @@ test('every example has valid provenance, license, references and limitations me
   assert.deepEqual(validateExampleMetadata(thirdParty), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'unknown' }), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: '' }), []);
+});
+
+test('external state-machine examples are included in the generated course', () => {
+  assert.equal(COURSE.length, 10);
+  const expected = {
+    'simple-counter': ['08', 'success'],
+    'traffic-light': ['09', 'success'],
+    'producer-consumer': ['10', 'success'],
+  };
+  for (const [id, [chapter, outcome]] of Object.entries(expected)) {
+    const item = COURSE.find((c) => c.key === id);
+    assert.ok(item, `missing course item ${id}`);
+    assert.equal(item.chapter, chapter);
+    assert.equal(item.expected, outcome);
+    assert.ok(SAMPLES[id]?.spec.includes('MODULE'));
+    assert.ok(SAMPLES[id]?.cfg.includes('SPECIFICATION') || SAMPLES[id]?.cfg.includes('INIT'));
+    assert.deepEqual(validateExampleMetadata(item.meta), []);
+  }
+  assert.match(SAMPLES['simple-counter'].spec, /SimpleCounter/);
+  assert.match(SAMPLES['traffic-light'].spec, /TrafficLight/);
+  assert.match(SAMPLES['producer-consumer'].spec, /ProducerConsumer/);
+  assert.match(SAMPLES['producer-consumer'].cfg, /BufferSize = 2/);
+});
+
+test('external language comparison guides contain C / PlusCal / TLA+ content', () => {
+  assert.ok(LANGUAGE_GUIDES.title.includes('C'));
+  assert.ok(LANGUAGE_GUIDES.guides.length >= 3);
+  assert.equal(new Set(LANGUAGE_GUIDES.guides.map((g) => g.id)).size, LANGUAGE_GUIDES.guides.length);
+  for (const guide of LANGUAGE_GUIDES.guides) {
+    assert.ok(guide.title && guide.scenario);
+    assert.ok(guide.c && guide.pluscal && guide.tla);
+    assert.ok(guide.points.length >= 3);
+    assert.ok(guide.pitfalls.length >= 2);
+  }
+  const ids = LANGUAGE_GUIDES.guides.map((g) => g.id);
+  assert.deepEqual(ids, ['conditional-increment', 'atomic-two-steps', 'guard-bounded-counter']);
 });

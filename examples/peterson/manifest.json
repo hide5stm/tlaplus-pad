@@ -1,0 +1,23 @@
+{
+  "id": "peterson",
+  "chapter": "03",
+  "title": "相互排他",
+  "level": "初級",
+  "goal": "2 プロセスの相互排他を検査し、安全性の証明を体験します。",
+  "expected": "success",
+  "concepts": [
+    "並行性",
+    "安全性",
+    "PlusCal"
+  ],
+  "sampleName": "Peterson 相互排他",
+  "spec": "Peterson.tla",
+  "cfg": "Peterson.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "Peterson のアルゴリズムを PlusCal 教育用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Gary L. Peterson, Myths About the Mutual Exclusion Problem, Information Processing Letters 12(3), 1981"
+  ],
+  "limitations": "2 プロセス（Procs = {0, 1}）に限定しています。実装上のメモリモデルや弱いメモリ順序は扱いません。"
+}

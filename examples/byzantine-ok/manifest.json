@@ -1,0 +1,22 @@
+{
+  "id": "byzantine-ok",
+  "chapter": "07",
+  "title": "ビザンチン将軍：忠実司令官",
+  "level": "中級",
+  "goal": "忠実な司令官なら全員が同じ命令に合意することを確認します。",
+  "expected": "success",
+  "concepts": [
+    "合意",
+    "故障モデル"
+  ],
+  "sampleName": "ビザンチン将軍（忠実司令官）",
+  "spec": "ByzantineGenerals.tla",
+  "cfg": "ByzantineOk.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "忠実な司令官のケースを確認する 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982"
+  ],
+  "limitations": "1 ラウンドの口頭メッセージ抽象モデルであり、署名付きメッセージや完全な合意アルゴリズムは扱いません。"
+}

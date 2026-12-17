@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "examples": [
+    "counter",
+    "bug",
+    "peterson",
+    "dining-deadlock",
+    "dining-safe",
+    "byzantine-bug",
+    "byzantine-ok",
+    "simple-counter",
+    "traffic-light",
+    "producer-consumer"
+  ],
+  "replCourse": "repl/lessons.json",
+  "languageGuides": "guides/language-comparison.json"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "byzantine-bug",
+  "chapter": "06",
+  "title": "ビザンチン将軍：背叛司令官",
+  "level": "中級",
+  "goal": "司令官が将軍ごとに異なる命令を送ると合意が壊れることを見ます。",
+  "expected": "invariant-violation",
+  "concepts": [
+    "ビザンチン故障",
+    "合意",
+    "敵対的振る舞い"
+  ],
+  "sampleName": "ビザンチン将軍（背叛司令官）",
+  "spec": "ByzantineGenerals.tla",
+  "cfg": "ByzantineBug.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "ビザンチン将軍問題の合意違反を学ぶ 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Leslie Lamport, Robert Shostak, Marshall Pease, The Byzantine Generals Problem, ACM TOPLAS 4(3), 1982"
+  ],
+  "limitations": "1 ラウンドの口頭メッセージ抽象モデルです。中継・多数決からなる OM(m) アルゴリズム全体は含みません。"
+}

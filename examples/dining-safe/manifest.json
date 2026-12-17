@@ -1,0 +1,22 @@
+{
+  "id": "dining-safe",
+  "chapter": "05",
+  "title": "食事する哲学者：解決",
+  "level": "中級",
+  "goal": "フォークを番号順に取ることでデッドロックを防げることを確認します。",
+  "expected": "success",
+  "concepts": [
+    "資源順序",
+    "デッドロック回避"
+  ],
+  "sampleName": "食事する哲学者（順序付け）",
+  "spec": "DiningPhilosophers.tla",
+  "cfg": "DiningSafe.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "食事する哲学者の資源順序による解決策を学習用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Edsger W. Dijkstra, Hierarchical Ordering of Sequential Processes, Acta Informatica 1, 1971"
+  ],
+  "limitations": "4 人・4 本のフォークに限定した教育モデルです。飢餓（starvation）や公平性の詳細な検証は対象外です。"
+}

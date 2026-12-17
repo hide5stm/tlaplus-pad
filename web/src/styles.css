@@ -2073,3 +2073,102 @@ button.tool.on { color: var(--text); border-color: var(--accent); background: #1
   .repl-course-layout { grid-template-columns: 1fr; }
   .repl-lesson-list { max-height: 150px; }
 }
+
+/* ---------------- C / PlusCal / TLA+ comparison ---------------- */
+
+.comparison-backdrop { align-items: start; padding-top: 4vh; }
+.comparison-modal {
+  width: min(1120px, calc(100vw - 28px));
+  max-height: calc(100vh - 50px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #10161f;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+}
+.comparison-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; min-height: 0; }
+.comparison-guide-list { display: flex; flex-direction: column; gap: 5px; }
+.comparison-guide-btn {
+  text-align: left;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.comparison-guide-btn:hover { background: #172233; color: var(--text); }
+.comparison-guide-btn.active { border-color: #2f6cc2; background: #12233d; color: var(--text); }
+.comparison-content { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.comparison-content > h3 { margin: 0; font-size: 15px; }
+.comparison-scenario { margin: 0; color: #c7d6ea; font-size: 12px; }
+.comparison-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.comparison-col { border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: #0b1119; }
+.comparison-col-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.lang-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #d6deeb;
+}
+.lang-badge.c { color: #9cc7ff; border-color: #2a3d5a; background: #101c2c; }
+.lang-badge.pluscal { color: #ffd479; border-color: #5a4a1e; background: #2a230f; }
+.lang-badge.tla { color: #8df0b3; border-color: #24503a; background: #0f2419; }
+.comparison-col pre {
+  margin: 0;
+  padding: 9px;
+  min-height: 108px;
+  overflow: auto;
+  color: #d6deeb;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.comparison-points { display: flex; flex-direction: column; gap: 4px; }
+.comparison-point {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #111823;
+  font-size: 11.5px;
+  color: #c7d6ea;
+  line-height: 1.5;
+}
+.comparison-point-lang { font-family: var(--mono); color: #9cc7ff; font-size: 10.5px; }
+.comparison-pitfalls {
+  border: 1px solid #5a4a1e;
+  border-radius: 6px;
+  background: #1b180d;
+  padding: 7px 9px;
+  color: #ffd479;
+  font-size: 11.5px;
+}
+.comparison-pitfalls h4 { margin: 0 0 4px; font-size: 11.5px; }
+.comparison-pitfalls ul { margin: 0; padding-left: 18px; }
+.comparison-pitfalls li { line-height: 1.55; }
+.comparison-note { color: var(--muted-2); font-size: 10.5px; line-height: 1.5; }
+
+@media (max-width: 860px) {
+  .comparison-layout { grid-template-columns: 1fr; }
+  .comparison-guide-list { flex-direction: row; flex-wrap: wrap; }
+  .comparison-grid { grid-template-columns: 1fr; }
+}

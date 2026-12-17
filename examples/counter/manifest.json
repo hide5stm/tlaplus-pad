@@ -1,0 +1,24 @@
+{
+  "id": "counter",
+  "chapter": "01",
+  "title": "状態と不変条件",
+  "level": "入門",
+  "goal": "TLC が状態を列挙し、不変条件を検査する流れを確認します。",
+  "expected": "success",
+  "concepts": [
+    "VARIABLE",
+    "Init",
+    "Next",
+    "INVARIANT"
+  ],
+  "sampleName": "Counter（検証成功）",
+  "spec": "Counter.tla",
+  "cfg": "Counter.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "TLA+ Pad の教育用にリポジトリ内で作成されたカウンタモデル。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎"
+  ],
+  "limitations": "2 プロセスの単純化モデルです。Procs と Max は設定で制限します。"
+}

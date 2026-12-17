@@ -5,6 +5,7 @@ FROM docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
+COPY examples ./examples
 COPY web ./web
 COPY shared ./shared
 COPY scripts ./scripts

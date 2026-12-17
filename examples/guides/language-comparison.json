@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "title": "C / PlusCal / TLA+ 対比",
+  "intro": "手続き型言語の C、抽象アルゴリズムの PlusCal、状態の関係を表す TLA+ を並べて、考え方の違いを確認します。",
+  "guides": [
+    {
+      "id": "conditional-increment",
+      "title": "条件付きインクリメント",
+      "scenario": "x が 3 未満なら、x を 1 増やす。",
+      "c": "if (x < 3) {\n    x = x + 1;\n}",
+      "pluscal": "await x < 3;\nx := x + 1;",
+      "tla": "Inc ==\n  /\\ x < 3\n  /\\ x' = x + 1",
+      "points": [
+        {
+          "language": "C",
+          "text": "= は代入。文は上から順に実行され、if の条件がガードになる。"
+        },
+        {
+          "language": "PlusCal",
+          "text": ":= が代入。await は条件が成り立つまで待つガードで、ラベルが原子的ステップの境界になる。"
+        },
+        {
+          "language": "TLA+",
+          "text": "= は等しいという条件。x' = x + 1 は「次の状態で x が 1 増える」という関係を表す。"
+        }
+      ],
+      "pitfalls": [
+        "TLA+ の x = 0 は代入ではなく、x の値が 0 であるという状態の条件。",
+        "TLA+ の /\\ は処理順ではなく、複数条件が同時に成り立つことを表す。",
+        "C の if は実行時の分岐、PlusCal の await は実行可能条件としてモデル化される。"
+      ]
+    },
+    {
+      "id": "atomic-two-steps",
+      "title": "2つの更新と原子的ステップ",
+      "scenario": "x と y を同時に 1 ずつ増やす処理を、原子的な1ステップとして扱う。",
+      "c": "x = x + 1;\ny = y + 1;",
+      "pluscal": "step: x := x + 1;\n      y := y + 1;",
+      "tla": "Both ==\n  /\\ x' = x + 1\n  /\\ y' = y + 1",
+      "points": [
+        {
+          "language": "C",
+          "text": "2つの文は別々に実行される。途中で他のスレッドが割り込む可能性がある。"
+        },
+        {
+          "language": "PlusCal",
+          "text": "同じラベル step: の下にある文は1つの原子的ステップとしてまとめて実行される。"
+        },
+        {
+          "language": "TLA+",
+          "text": "Both は x' と y' を同時に現在状態から定める関係。中間状態は現れない。"
+        }
+      ],
+      "pitfalls": [
+        "C の2文を TLA+ の1つのアクションにすると、途中状態が見えなくなる。",
+        "PlusCal で文を別々のラベルに分ければ、TLC は途中状態を探索できる。",
+        "TLA+ のプライム記号 ' は次の状態の値を表す。"
+      ]
+    },
+    {
+      "id": "guard-bounded-counter",
+      "title": "上限付きカウンタとガード",
+      "scenario": "count が上限 2 未満のときだけ、count を 1 増やす。",
+      "c": "if (count < 2) {\n    count = count + 1;\n}",
+      "pluscal": "await count < 2;\ncount := count + 1;",
+      "tla": "Produce ==\n  /\\ count < 2\n  /\\ count' = count + 1",
+      "points": [
+        {
+          "language": "C",
+          "text": "条件を満たさない場合は何もしない。実行は常に続く。"
+        },
+        {
+          "language": "PlusCal",
+          "text": "await が成り立たない間、このプロセスはそのラベルで待機する。"
+        },
+        {
+          "language": "TLA+",
+          "text": "アクションの前提条件 /\\ count < 2 が成り立つ状態でだけ、count' が定義される。"
+        }
+      ],
+      "pitfalls": [
+        "TLC は有効なアクションが1つもない状態をデッドロックとして報告する。",
+        "上限を守るには count <= 2 のような不変条件も確認する。",
+        "PlusCal のままで書いたアルゴリズムは pcal.trans によって TLA+ に変換される。"
+      ]
+    }
+  ]
+}

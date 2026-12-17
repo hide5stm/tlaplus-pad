@@ -1,0 +1,23 @@
+{
+  "id": "bug",
+  "chapter": "02",
+  "title": "反例を読む",
+  "level": "入門",
+  "goal": "不変条件違反の最短トレースを開き、どの状態で壊れたかを見ます。",
+  "expected": "invariant-violation",
+  "concepts": [
+    "反例",
+    "トレース",
+    "差分"
+  ],
+  "sampleName": "Counter（不変条件違反）",
+  "spec": "Counter.tla",
+  "cfg": "CounterBug.cfg",
+  "license": "MIT",
+  "provenance": "unverified",
+  "provenanceNote": "Counter と同じモデルに違反設定を組み合わせた教育用例題。第三者コードとの網羅的な類似性監査は未実施です。",
+  "references": [
+    "Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎"
+  ],
+  "limitations": "不変条件 total <= Max を意図的に破る設定です。モデルの構造自体は Counter と同じです。"
+}
