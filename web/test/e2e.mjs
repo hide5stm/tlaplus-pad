@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core';
 import { zipSync, strToU8 } from 'fflate';
 import fs from 'node:fs/promises';
 import { COURSE, SAMPLES } from '../src/samples.js';
+import { checkExampleResult } from '../src/learning/example-check.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { extractReplResult, stripAnsi } from '../src/learning/repl.js';
 
@@ -790,34 +791,38 @@ async function verifySample(key) {
   return events.find((e) => e.type === 'result');
 }
 
-const diningDeadlock = await verifySample('dining-deadlock');
-check('食事する哲学者のデッドロック例題を検出する',
-  diningDeadlock?.ok === false && diningDeadlock?.outcome?.kind === 'deadlock',
-  diningDeadlock?.outcome?.kind);
-const diningSafe = await verifySample('dining-safe');
-check('順序付けした食事する哲学者はデッドロックしない',
-  diningSafe?.ok === true && diningSafe?.outcome?.kind === 'success',
-  diningSafe?.outcome?.kind);
-const byzantineBug = await verifySample('byzantine-bug');
-check('ビザンチン将軍の背叛司令官で合意違反を検出する',
-  byzantineBug?.ok === false && byzantineBug?.outcome?.kind === 'invariant-violation',
-  byzantineBug?.outcome?.kind);
-const byzantineOk = await verifySample('byzantine-ok');
-check('ビザンチン将軍の忠実司令官で合意が成立する',
-  byzantineOk?.ok === true && byzantineOk?.outcome?.kind === 'success',
-  byzantineOk?.outcome?.kind);
-const simpleCounter = await verifySample('simple-counter');
-check('状態機械カウンタ例題を検証できる',
-  simpleCounter?.ok === true && simpleCounter?.outcome?.kind === 'success',
-  simpleCounter?.outcome?.kind);
-const trafficLight = await verifySample('traffic-light');
-check('信号機の安全性例題を検証できる',
-  trafficLight?.ok === true && trafficLight?.outcome?.kind === 'success',
-  trafficLight?.outcome?.kind);
-const producerConsumer = await verifySample('producer-consumer');
-check('生産者と消費者の例題を検証できる',
-  producerConsumer?.ok === true && producerConsumer?.outcome?.kind === 'success',
-  producerConsumer?.outcome?.kind);
+const checkedExampleIds = new Set();
+for (const item of COURSE) {
+  if (!item?.key || checkedExampleIds.has(item.key)) {
+    check(`教材一覧 ${String(item?.key)}`, false, `duplicate or empty example id (${String(item?.key)})`);
+    continue;
+  }
+  checkedExampleIds.add(item.key);
+  const startedAt = Date.now();
+  let result = null;
+  let thrown = '';
+  try {
+    result = await verifySample(item.key);
+  } catch (err) {
+    thrown = String(err?.message || err);
+  }
+  const elapsed = Date.now() - startedAt;
+  const verdict = checkExampleResult(item.expected, result);
+  const stats = result?.stats || {};
+  const jarHash = healthState?.versions?.tlaTools?.sha256 || 'unknown';
+  const detail = [
+    `id=${item.key}`, `expected=${item.expected}`, `actual=${verdict.actual}`,
+    `states=${stats.distinct ?? '—'}`, `generated=${stats.generated ?? '—'}`, `depth=${stats.depth ?? '—'}`,
+    `time=${elapsed}ms`, `jar=${jarHash.slice(0, 12)}`,
+    ...(thrown ? [`error=${thrown}`] : []),
+    ...(verdict.reason ? [`reason=${verdict.reason}`] : []),
+  ].join(' ');
+  console.log(`[tlc-example] ${detail}`);
+  check(`教材 ${item.chapter} ${item.key} (${item.expected})`, verdict.ok, detail);
+}
+check('全教材が一覧から検査される（0件・重複なし）',
+  COURSE.length > 0 && checkedExampleIds.size === COURSE.length,
+  `checked=${checkedExampleIds.size}/${COURSE.length}`);
 
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
@@ -846,7 +851,7 @@ await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const progressText = await page.locator('.course-progress-text').innerText();
 const diningState = await page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' }).locator('.course-state').innerText();
-check('期待結果と一致した例題が完了になる', /完了 1 \/ 10/.test(progressText) && /完了/.test(diningState),
+check('期待結果と一致した例題が完了になる', new RegExp(`完了 1 / ${COURSE.length}`).test(progressText) && /完了/.test(diningState),
   `${progressText} / ${diningState}`);
 const nextText = await page.locator('.course-next').innerText();
 check('次のおすすめ例題が表示される', /次のおすすめ/.test(nextText) && /状態と不変条件/.test(nextText), nextText.replace(/\n/g, ' | ').slice(0, 100));
@@ -861,10 +866,10 @@ await page.waitForSelector('.course-btn');
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const persistedProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗がリロード後も保持される', /完了 1 \/ 10/.test(persistedProgress), persistedProgress);
+check('例題コースの進捗がリロード後も保持される', new RegExp(`完了 1 / ${COURSE.length}`).test(persistedProgress), persistedProgress);
 await page.locator('.course-toolbar button', { hasText: '進捗をリセット' }).click();
 const resetProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗をリセットできる', /完了 0 \/ 10/.test(resetProgress), resetProgress);
+check('例題コースの進捗をリセットできる', new RegExp(`完了 0 / ${COURSE.length}`).test(resetProgress), resetProgress);
 await page.locator('.course-modal button', { hasText: '言語対比' }).click();
 await page.waitForSelector('.comparison-modal');
 const comparisonText = await page.locator('.comparison-modal').innerText();

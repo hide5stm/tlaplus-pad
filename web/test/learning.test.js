@@ -19,6 +19,7 @@ import {
   validateRootManifest, validateExampleManifest, validateSpecModuleName,
   validateReplCourseData, validateGuideData,
 } from '../../scripts/build-examples.mjs';
+import { checkExampleResult } from '../src/learning/example-check.js';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -331,6 +332,17 @@ test('every example has valid provenance, license, references and limitations me
   }
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'ftp://bad.example/x' }), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'adapted', author: '' }), []);
+});
+
+test('example TLC result classifier rejects partial/error results', () => {
+  assert.equal(checkExampleResult('success', { ok: true, stage: 'tlc', exhaustive: true, outcome: { kind: 'success', exhaustive: true } }).ok, true);
+  assert.equal(checkExampleResult('success', { ok: true, stage: 'tlc', exhaustive: false, outcome: { kind: 'success-bounded', exhaustive: false } }).ok, false);
+  assert.equal(checkExampleResult('success', { ok: false, stage: 'tlc', error: 'timeout', outcome: { kind: 'error' } }).ok, false);
+  assert.equal(checkExampleResult('success', { ok: false, stage: 'sandbox', error: 'timeout' }).ok, false);
+  assert.equal(checkExampleResult('invariant-violation', { ok: false, stage: 'tlc', outcome: { kind: 'invariant-violation', conclusive: true } }).ok, true);
+  assert.equal(checkExampleResult('invariant-violation', { ok: false, stage: 'tlc', outcome: { kind: 'deadlock' } }).ok, false);
+  assert.equal(checkExampleResult('deadlock', { ok: false, stage: 'tlc', outcome: { kind: 'deadlock', conclusive: true } }).ok, true);
+  assert.equal(checkExampleResult('deadlock', { ok: false, stage: 'tlc', outcome: { kind: 'analysis-failed' } }).ok, false);
 });
 
 test('external state-machine examples are included in the generated course', () => {
