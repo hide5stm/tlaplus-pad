@@ -1,7 +1,6 @@
 import { removeRunDir } from './java.mjs';
 import { startContainerSession } from './docker.mjs';
-
-const MAX_OUTPUT = 200_000;
+import { ReplProtocolState } from './repl-protocol.mjs';
 
 export async function createReplSession({ runDir, memoryMb = 512, maxDiskMb }) {
   const heapMb = Math.max(256, Math.min(memoryMb, 1024));
@@ -23,49 +22,79 @@ export async function createReplSession({ runDir, memoryMb = 512, maxDiskMb }) {
     tmpfsMb: 64,
   });
 
-  let cleaned = false;
-  const cleanup = async () => {
-    if (cleaned) return;
-    cleaned = true;
-    try { await removeRunDir(runDir); } catch { /* ignore */ }
+  const state = new ReplProtocolState();
+  let cleanupPromise = null;
+  let cleanupError = null;
+  const cleanup = () => {
+    if (!cleanupPromise) {
+      cleanupPromise = (async () => {
+        try {
+          await removeRunDir(runDir);
+        } catch (err) {
+          cleanupError = err;
+        }
+      })();
+    }
+    return cleanupPromise;
+  };
+
+  const writeToContainer = (input) => {
+    container.write(input.endsWith('\n') ? input : `${input}\n`);
+    return true;
   };
 
   const session = {
-    output: '',
-    alive: true,
-    exitCode: null,
+    get alive() { return state.alive; },
+    get exitCode() { return state.exitCode; },
+    get revision() { return state.revision; },
     closed: false,
     container,
+    snapshot() {
+      return state.snapshot();
+    },
+    submitInput(input, requestId) {
+      if (!state.alive) return { accepted: false, reason: 'ended' };
+      const accepted = state.acceptInput(requestId);
+      if (!accepted.accepted) return accepted;
+      try {
+        if (!writeToContainer(input)) {
+          state.cancelInput(requestId);
+          return { accepted: false, reason: 'ended' };
+        }
+      } catch (err) {
+        state.cancelInput(requestId);
+        return { accepted: false, reason: 'write-failed', error: String(err?.message || err) };
+      }
+      return accepted;
+    },
     write(input) {
-      if (!session.alive) return false;
-      container.write(input.endsWith('\n') ? input : `${input}\n`);
-      return true;
+      if (!state.alive) return false;
+      return writeToContainer(input);
     },
     async close() {
-      if (session.closed) return;
+      if (session.closed) {
+        if (cleanupError) throw cleanupError;
+        return;
+      }
       session.closed = true;
-      session.alive = false;
+      state.markEnded(null);
       container.kill();
       await cleanup();
+      if (cleanupError) throw cleanupError;
     },
   };
+  // Keep session.output readable for compatibility with older callers/tests.
+  Object.defineProperty(session, 'output', { get: () => state.output });
 
-  const append = (chunk) => {
-    session.output += chunk.toString('utf8').replace(/\r/g, '');
-    if (session.output.length > MAX_OUTPUT) {
-      session.output = session.output.slice(-Math.floor(MAX_OUTPUT * 0.75));
-    }
-  };
-  container.child.stdout.on('data', append);
-  container.child.stderr.on('data', append);
+  container.child.stdout.on('data', (chunk) => state.appendBytes(chunk));
+  container.child.stderr.on('data', (chunk) => state.appendBytes(chunk));
   container.child.on('close', (code) => {
-    session.alive = false;
-    session.exitCode = code;
+    state.markEnded(code);
     void cleanup();
   });
   container.child.on('error', (err) => {
-    session.output += `\n[repl error] ${err.message}\n`;
-    session.alive = false;
+    state.appendText(`\n[repl error] ${err.message}\n`);
+    state.markEnded(null);
     void cleanup();
   });
 

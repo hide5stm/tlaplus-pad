@@ -10,7 +10,7 @@ import {
 } from '../../shared/tla-unicode.js';
 import {
   extractReplResult, matchesReplExpected, normalizeReplResult, stripAnsi,
-  isReplPromptComplete, canonicalizeReplValue,
+  isReplPromptComplete, canonicalizeReplValue, parseReplFrame,
 } from '../src/learning/repl.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { COURSE, SAMPLES, EXAMPLE_METADATA, validateExampleMetadata } from '../src/samples.js';
@@ -190,32 +190,83 @@ test('conversion supports selection ranges and typed token ending', () => {
   assert.equal(asciiOperatorEndingAt('==== \\* End of module', 4), null);
 });
 
-test('REPL result extraction strips prompts and startup logs', () => {
+test('REPL protocol frames strip only one trailing prompt and preserve string markers', () => {
+  assert.deepEqual(parseReplFrame('TRUE\n(tla+) '), { complete: true, value: 'TRUE', raw: 'TRUE\n(tla+) ' });
   assert.equal(normalizeReplResult('TRUE\n(tla+) '), 'TRUE');
   assert.equal(normalizeReplResult('{1, 2, 3}\n(tla+) '), '{1, 2, 3}');
+  assert.equal(parseReplFrame('\x1b[32mTRUE\x1b[0m\n(tla+) ').value, 'TRUE');
+  assert.equal(parseReplFrame('TRUE\n(tla').complete, false);
+  assert.equal(parseReplFrame('(tla+) TRUE\n(tla+) ').value, '(tla+) TRUE');
+  assert.equal(parseReplFrame('"A(tla+) X"\n(tla+) ').value, '"A(tla+) X"');
   assert.equal(stripAnsi('\x1b[32mTRUE\x1b[0m'), 'TRUE');
-  assert.equal(
-    extractReplResult('old\x1b[0m', 'old\x1b[0mDec 16 warning\n(tla+) TRUE\n(tla+) '),
-    'TRUE',
-  );
-  assert.equal(matchesReplExpected('TRUE\n(tla+) ', 'TRUE'), true);
-  assert.equal(matchesReplExpected('FALSE\n(tla+) ', 'TRUE'), false);
-  assert.equal(extractReplResult('old', 'oldline1\nline2\n(tla+) '), 'line1\nline2');
   assert.equal(isReplPromptComplete('TRUE\n'), false);
   assert.equal(isReplPromptComplete('TRUE\n(tla+) '), true);
   assert.equal(isReplPromptComplete('line1\nline2\n(tla+) \n'), true);
   assert.equal(isReplPromptComplete('(tla+) TRUE\n(tla+) '), true);
 });
 
+test('REPL stale prefix mismatches do not fall back to the whole buffer', () => {
+  const before = '(tla+)\n1\n(tla+)\n2\n(tla+) ';
+  const older = '(tla+)\n1\n(tla+) ';
+  assert.equal(extractReplResult(before, older), null);
+  assert.equal(normalizeReplResult(older), '(tla+)\n1');
+  assert.equal(extractReplResult('old', 'oldline1\nline2\n(tla+) '), 'line1\nline2');
+  // Startup logs before an actual trailing prompt are not silently discarded
+  // as if they were an inner prompt marker.
+  assert.equal(extractReplResult('old', 'oldDec 16 warning\n(tla+) TRUE\n(tla+) '), 'Dec 16 warning\n(tla+) TRUE');
+});
+
+test('REPL result comparison is pure value comparison (T02-01..09)', () => {
+  // T02-01/02: prompt-looking text inside values is never protocol.
+  assert.equal(matchesReplExpected('"A(tla+) X"', '"B(tla+) X"'), false);
+  assert.equal(matchesReplExpected('"A(tla+) X"', '"A(tla+) X"'), true);
+  // T02-03: sets containing marker strings ignore set order.
+  assert.equal(matchesReplExpected('{"(tla+) X", "Y"}', '{"Y", "(tla+) X"}'), true);
+  // T02-04/05/06: tuples inside sets and nested containers.
+  assert.equal(matchesReplExpected('{<<3, 4>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), true);
+  assert.equal(matchesReplExpected('{<<4, 3>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), false);
+  assert.equal(matchesReplExpected('{{<<2, 1>>}, {<<1, 2>>}}', '{{<<1, 2>>}, {<<2, 1>>}}'), true);
+  // T02-07: commas, escapes and parentheses in strings are preserved.
+  assert.equal(matchesReplExpected('{"a, b", "c\\\"d", "(x)"}', '{"(x)", "c\\\"d", "a, b"}'), true);
+  assert.equal(matchesReplExpected('{"a, b"}', '{"a", "b"}'), false);
+  // T02-08/09: incomplete/error/unknown frames and extracted values do not match.
+  assert.equal(parseReplFrame('TRUE\n(tla').complete, false);
+  assert.equal(matchesReplExpected('Error evaluating expression', 'TRUE'), false);
+  assert.equal(matchesReplExpected('TRUE', 'FALSE'), false);
+  assert.equal(matchesReplExpected('TRUE', 'TRUE'), true);
+});
+
 test('REPL comparison ignores simple set order but keeps tuple order', () => {
-  assert.equal(matchesReplExpected('{3, 2, 1}\n(tla+) ', '{1, 2, 3}'), true);
+  assert.equal(matchesReplExpected('{3, 2, 1}', '{1, 2, 3}'), true);
   assert.equal(canonicalizeReplValue('{{2}, {1}}'), '{{1}, {2}}');
   assert.equal(matchesReplExpected('<<4, 2, 6>>', '<<2, 4, 6>>'), false);
-  assert.equal(matchesReplExpected('<<2, 4, 6>>\n(tla+) ', '<<2, 4, 6>>'), true);
+  assert.equal(matchesReplExpected('<<2, 4, 6>>', '<<2, 4, 6>>'), true);
   assert.equal(matchesReplExpected('{<<3, 4>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), true);
   assert.equal(matchesReplExpected('{<<4, 3>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), false);
   assert.equal(canonicalizeReplValue('{{<<2, 1>>}, {<<1, 2>>}}'), '{{<<1, 2>>}, {<<2, 1>>}}');
   assert.equal(canonicalizeReplValue('{"a, b", "c"}'), '{"a, b", "c"}');
+});
+
+test('T02-10: pinned TLC REPL output fixture matches all 10 lesson expected values', async () => {
+  const { readFileSync } = await import('node:fs');
+  const fixture = JSON.parse(readFileSync(
+    new URL('./fixtures/tlc-repl-frames.json', import.meta.url), 'utf8',
+  ));
+  assert.equal(fixture.frames.length, REPL_LESSONS.length);
+  assert.deepEqual(
+    fixture.frames.map((f) => f.id),
+    REPL_LESSONS.map((l) => l.id),
+  );
+  for (const [i, lesson] of REPL_LESSONS.entries()) {
+    const frame = fixture.frames[i];
+    assert.equal(frame.expression, lesson.expression, lesson.id);
+    assert.equal(frame.expected, lesson.expected, lesson.id);
+    const parsed = parseReplFrame(frame.rawFresh);
+    assert.equal(parsed.complete, true, lesson.id);
+    assert.equal(parsed.value, frame.extracted, lesson.id);
+    assert.equal(matchesReplExpected(parsed.value, lesson.expected), true, lesson.id);
+    assert.match(parsed.value, /\S/, lesson.id);
+  }
 });
 
 test('Level 0 REPL exercises are complete and well-formed', () => {

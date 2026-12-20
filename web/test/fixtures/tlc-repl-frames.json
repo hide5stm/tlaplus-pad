@@ -1,0 +1,85 @@
+{
+  "source": "pinned tla2tools.jar 2026.12.13.190036 / tlc2.REPL",
+  "frames": [
+    {
+      "id": "00-01",
+      "expression": "TRUE \\/ FALSE",
+      "expected": "TRUE",
+      "rawFresh": "TRUE\n(tla+) ",
+      "extracted": "TRUE",
+      "complete": true
+    },
+    {
+      "id": "00-02",
+      "expression": "TRUE /\\ FALSE",
+      "expected": "FALSE",
+      "rawFresh": "FALSE\n(tla+) ",
+      "extracted": "FALSE",
+      "complete": true
+    },
+    {
+      "id": "00-03",
+      "expression": "~FALSE",
+      "expected": "TRUE",
+      "rawFresh": "TRUE\n(tla+) ",
+      "extracted": "TRUE",
+      "complete": true
+    },
+    {
+      "id": "00-04",
+      "expression": "FALSE => TRUE",
+      "expected": "TRUE",
+      "rawFresh": "TRUE\n(tla+) ",
+      "extracted": "TRUE",
+      "complete": true
+    },
+    {
+      "id": "00-05",
+      "expression": "2 \\in {1, 2, 3}",
+      "expected": "TRUE",
+      "rawFresh": "TRUE\n(tla+) ",
+      "extracted": "TRUE",
+      "complete": true
+    },
+    {
+      "id": "00-06",
+      "expression": "{1, 2} \\cup {2, 3}",
+      "expected": "{1, 2, 3}",
+      "rawFresh": "{1, 2, 3}\n(tla+) ",
+      "extracted": "{1, 2, 3}",
+      "complete": true
+    },
+    {
+      "id": "00-07",
+      "expression": "\\A x \\in 1..3 : x > 0",
+      "expected": "TRUE",
+      "rawFresh": "TRUE\n(tla+) ",
+      "extracted": "TRUE",
+      "complete": true
+    },
+    {
+      "id": "00-08",
+      "expression": "\\E x \\in 1..3 : x = 4",
+      "expected": "FALSE",
+      "rawFresh": "FALSE\n(tla+) ",
+      "extracted": "FALSE",
+      "complete": true
+    },
+    {
+      "id": "00-09",
+      "expression": "[x \\in 1..3 |-> x * 2]",
+      "expected": "<<2, 4, 6>>",
+      "rawFresh": "<<2, 4, 6>>\n(tla+) ",
+      "extracted": "<<2, 4, 6>>",
+      "complete": true
+    },
+    {
+      "id": "00-10",
+      "expression": "Len(<<10, 20, 30>>)",
+      "expected": "3",
+      "rawFresh": "3\n(tla+) ",
+      "extracted": "3",
+      "complete": true
+    }
+  ]
+}
