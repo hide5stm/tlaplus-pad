@@ -1,6 +1,8 @@
 // Validation rules shared by the example generator, frontend metadata loader
 // and tests. Examples and REPL lessons live under examples/ as external data.
 
+import { isSpdxLicenseId, SPDX_LIST_METADATA } from './spdx-licenses.js';
+
 export const PROVENANCE_VALUES = ['original', 'adapted', 'third-party', 'unverified'];
 
 export function validateExampleMetadata(meta) {
@@ -9,8 +11,10 @@ export function validateExampleMetadata(meta) {
 
   if (typeof meta.license !== 'string' || !meta.license.trim()) {
     errors.push('license is required');
-  } else if (!/^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(meta.license.trim())) {
-    errors.push(`license must be an SPDX-like identifier: ${meta.license}`);
+  } else if (!isSpdxLicenseId(meta.license)) {
+    errors.push(
+      `license must be a single SPDX License List ${SPDX_LIST_METADATA.licenseListVersion} identifier: ${meta.license}`,
+    );
   }
 
   const provenance = meta.provenance;
@@ -36,9 +40,24 @@ export function validateExampleMetadata(meta) {
         errors.push(`${key} is required for ${provenance} examples`);
       }
     }
-    if (typeof meta.sourceUrl !== 'string' || !/^https?:\/\/\S+$/i.test(meta.sourceUrl.trim())) {
-      errors.push(`sourceUrl must be an http(s) URL for ${provenance} examples`);
+    if (!isValidSourceUrl(meta.sourceUrl)) {
+      errors.push(`sourceUrl must be a credential-free http(s) URL for ${provenance} examples`);
     }
   }
   return errors;
+}
+
+function isValidSourceUrl(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const url = new URL(trimmed);
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && Boolean(url.hostname)
+      && !url.username
+      && !url.password;
+  } catch {
+    return false;
+  }
 }

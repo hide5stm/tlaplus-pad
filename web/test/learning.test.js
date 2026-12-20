@@ -10,7 +10,7 @@ import {
 } from '../../shared/tla-unicode.js';
 import {
   extractReplResult, matchesReplExpected, normalizeReplResult, stripAnsi,
-  isReplPromptComplete, canonicalizeReplValue,
+  isReplPromptComplete, canonicalizeReplValue, parseReplFrame,
 } from '../src/learning/repl.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { COURSE, SAMPLES, EXAMPLE_METADATA, validateExampleMetadata } from '../src/samples.js';
@@ -19,6 +19,11 @@ import {
   validateRootManifest, validateExampleManifest, validateSpecModuleName,
   validateReplCourseData, validateGuideData,
 } from '../../scripts/build-examples.mjs';
+import { SPDX_LIST_METADATA, SPDX_LICENSE_IDS } from '../../shared/spdx-licenses.js';
+import { checkExampleResult } from '../src/learning/example-check.js';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import CourseMetaDetails from '../src/learning/CourseMetaDetails.js';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -190,32 +195,83 @@ test('conversion supports selection ranges and typed token ending', () => {
   assert.equal(asciiOperatorEndingAt('==== \\* End of module', 4), null);
 });
 
-test('REPL result extraction strips prompts and startup logs', () => {
+test('REPL protocol frames strip only one trailing prompt and preserve string markers', () => {
+  assert.deepEqual(parseReplFrame('TRUE\n(tla+) '), { complete: true, value: 'TRUE', raw: 'TRUE\n(tla+) ' });
   assert.equal(normalizeReplResult('TRUE\n(tla+) '), 'TRUE');
   assert.equal(normalizeReplResult('{1, 2, 3}\n(tla+) '), '{1, 2, 3}');
+  assert.equal(parseReplFrame('\x1b[32mTRUE\x1b[0m\n(tla+) ').value, 'TRUE');
+  assert.equal(parseReplFrame('TRUE\n(tla').complete, false);
+  assert.equal(parseReplFrame('(tla+) TRUE\n(tla+) ').value, '(tla+) TRUE');
+  assert.equal(parseReplFrame('"A(tla+) X"\n(tla+) ').value, '"A(tla+) X"');
   assert.equal(stripAnsi('\x1b[32mTRUE\x1b[0m'), 'TRUE');
-  assert.equal(
-    extractReplResult('old\x1b[0m', 'old\x1b[0mDec 16 warning\n(tla+) TRUE\n(tla+) '),
-    'TRUE',
-  );
-  assert.equal(matchesReplExpected('TRUE\n(tla+) ', 'TRUE'), true);
-  assert.equal(matchesReplExpected('FALSE\n(tla+) ', 'TRUE'), false);
-  assert.equal(extractReplResult('old', 'oldline1\nline2\n(tla+) '), 'line1\nline2');
   assert.equal(isReplPromptComplete('TRUE\n'), false);
   assert.equal(isReplPromptComplete('TRUE\n(tla+) '), true);
   assert.equal(isReplPromptComplete('line1\nline2\n(tla+) \n'), true);
   assert.equal(isReplPromptComplete('(tla+) TRUE\n(tla+) '), true);
 });
 
+test('REPL stale prefix mismatches do not fall back to the whole buffer', () => {
+  const before = '(tla+)\n1\n(tla+)\n2\n(tla+) ';
+  const older = '(tla+)\n1\n(tla+) ';
+  assert.equal(extractReplResult(before, older), null);
+  assert.equal(normalizeReplResult(older), '(tla+)\n1');
+  assert.equal(extractReplResult('old', 'oldline1\nline2\n(tla+) '), 'line1\nline2');
+  // Startup logs before an actual trailing prompt are not silently discarded
+  // as if they were an inner prompt marker.
+  assert.equal(extractReplResult('old', 'oldDec 16 warning\n(tla+) TRUE\n(tla+) '), 'Dec 16 warning\n(tla+) TRUE');
+});
+
+test('REPL result comparison is pure value comparison (T02-01..09)', () => {
+  // T02-01/02: prompt-looking text inside values is never protocol.
+  assert.equal(matchesReplExpected('"A(tla+) X"', '"B(tla+) X"'), false);
+  assert.equal(matchesReplExpected('"A(tla+) X"', '"A(tla+) X"'), true);
+  // T02-03: sets containing marker strings ignore set order.
+  assert.equal(matchesReplExpected('{"(tla+) X", "Y"}', '{"Y", "(tla+) X"}'), true);
+  // T02-04/05/06: tuples inside sets and nested containers.
+  assert.equal(matchesReplExpected('{<<3, 4>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), true);
+  assert.equal(matchesReplExpected('{<<4, 3>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), false);
+  assert.equal(matchesReplExpected('{{<<2, 1>>}, {<<1, 2>>}}', '{{<<1, 2>>}, {<<2, 1>>}}'), true);
+  // T02-07: commas, escapes and parentheses in strings are preserved.
+  assert.equal(matchesReplExpected('{"a, b", "c\\\"d", "(x)"}', '{"(x)", "c\\\"d", "a, b"}'), true);
+  assert.equal(matchesReplExpected('{"a, b"}', '{"a", "b"}'), false);
+  // T02-08/09: incomplete/error/unknown frames and extracted values do not match.
+  assert.equal(parseReplFrame('TRUE\n(tla').complete, false);
+  assert.equal(matchesReplExpected('Error evaluating expression', 'TRUE'), false);
+  assert.equal(matchesReplExpected('TRUE', 'FALSE'), false);
+  assert.equal(matchesReplExpected('TRUE', 'TRUE'), true);
+});
+
 test('REPL comparison ignores simple set order but keeps tuple order', () => {
-  assert.equal(matchesReplExpected('{3, 2, 1}\n(tla+) ', '{1, 2, 3}'), true);
+  assert.equal(matchesReplExpected('{3, 2, 1}', '{1, 2, 3}'), true);
   assert.equal(canonicalizeReplValue('{{2}, {1}}'), '{{1}, {2}}');
   assert.equal(matchesReplExpected('<<4, 2, 6>>', '<<2, 4, 6>>'), false);
-  assert.equal(matchesReplExpected('<<2, 4, 6>>\n(tla+) ', '<<2, 4, 6>>'), true);
+  assert.equal(matchesReplExpected('<<2, 4, 6>>', '<<2, 4, 6>>'), true);
   assert.equal(matchesReplExpected('{<<3, 4>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), true);
   assert.equal(matchesReplExpected('{<<4, 3>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), false);
   assert.equal(canonicalizeReplValue('{{<<2, 1>>}, {<<1, 2>>}}'), '{{<<1, 2>>}, {<<2, 1>>}}');
   assert.equal(canonicalizeReplValue('{"a, b", "c"}'), '{"a, b", "c"}');
+});
+
+test('T02-10: pinned TLC REPL output fixture matches all 10 lesson expected values', async () => {
+  const { readFileSync } = await import('node:fs');
+  const fixture = JSON.parse(readFileSync(
+    new URL('./fixtures/tlc-repl-frames.json', import.meta.url), 'utf8',
+  ));
+  assert.equal(fixture.frames.length, REPL_LESSONS.length);
+  assert.deepEqual(
+    fixture.frames.map((f) => f.id),
+    REPL_LESSONS.map((l) => l.id),
+  );
+  for (const [i, lesson] of REPL_LESSONS.entries()) {
+    const frame = fixture.frames[i];
+    assert.equal(frame.expression, lesson.expression, lesson.id);
+    assert.equal(frame.expected, lesson.expected, lesson.id);
+    const parsed = parseReplFrame(frame.rawFresh);
+    assert.equal(parsed.complete, true, lesson.id);
+    assert.equal(parsed.value, frame.extracted, lesson.id);
+    assert.equal(matchesReplExpected(parsed.value, lesson.expected), true, lesson.id);
+    assert.match(parsed.value, /\S/, lesson.id);
+  }
 });
 
 test('Level 0 REPL exercises are complete and well-formed', () => {
@@ -279,7 +335,42 @@ test('every example has valid provenance, license, references and limitations me
     assert.notDeepEqual(validateExampleMetadata(broken), [], `missing ${key} must fail`);
   }
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'ftp://bad.example/x' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'https://?' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: '' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'https://user:pass@example.org/x' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: 'not-a-license' }), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'adapted', author: '' }), []);
+  assert.ok(EXAMPLE_METADATA.counter.licenseText.includes('MIT License'));
+  assert.ok(SPDX_LIST_METADATA.licenseListVersion && SPDX_LICENSE_IDS.has('MIT'));
+  assert.equal(SPDX_LICENSE_IDS.has('not-a-license'), false);
+});
+
+test('provenance/license UI renders attribution as text without executing HTML (T04-07)', () => {
+  const meta = {
+    license: 'CC-BY-4.0', provenance: 'third-party', provenanceNote: 'note',
+    author: 'A <img src=x onerror=alert(1)>', sourceUrl: 'https://example.org/spec',
+    sourceRevision: 'rev1', modifications: 'mod', references: ['ref'],
+    limitations: 'limit', attribution: '<script>alert(1)</script>',
+    licenseText: 'License <b>text</b>',
+  };
+  assert.deepEqual(validateExampleMetadata(meta), []);
+  const html = renderToStaticMarkup(React.createElement(CourseMetaDetails, { meta }));
+  assert.equal(html.includes('<script>alert(1)</script>'), false);
+  assert.equal(html.includes('<img src=x onerror=alert(1)>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('License &lt;b&gt;text&lt;/b&gt;'));
+});
+
+test('example TLC result classifier rejects partial/error results', () => {
+  assert.equal(checkExampleResult('success', { ok: true, stage: 'tlc', exhaustive: true, outcome: { kind: 'success', exhaustive: true } }).ok, true);
+  assert.equal(checkExampleResult('success', { ok: true, stage: 'tlc', exhaustive: false, outcome: { kind: 'success-bounded', exhaustive: false } }).ok, false);
+  assert.equal(checkExampleResult('success', { ok: false, stage: 'tlc', error: 'timeout', outcome: { kind: 'error' } }).ok, false);
+  assert.equal(checkExampleResult('success', { ok: false, stage: 'sandbox', error: 'timeout' }).ok, false);
+  assert.equal(checkExampleResult('invariant-violation', { ok: false, stage: 'tlc', outcome: { kind: 'invariant-violation', conclusive: true } }).ok, true);
+  assert.equal(checkExampleResult('invariant-violation', { ok: false, stage: 'tlc', outcome: { kind: 'deadlock' } }).ok, false);
+  assert.equal(checkExampleResult('deadlock', { ok: false, stage: 'tlc', outcome: { kind: 'deadlock', conclusive: true } }).ok, true);
+  assert.equal(checkExampleResult('deadlock', { ok: false, stage: 'tlc', outcome: { kind: 'analysis-failed' } }).ok, false);
 });
 
 test('external state-machine examples are included in the generated course', () => {

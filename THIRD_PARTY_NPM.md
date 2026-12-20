@@ -1,7 +1,7 @@
 # Third-party npm packages
 
 このファイルは `npm run notices:npm` で package-lock.json から自動生成されます。
-完全なライセンス本文は、Docker イメージ内の `licenses/npm/<package>/` に収録されます。
+完全なライセンス本文は、各パッケージの配布物（`node_modules/<name>/LICENSE`）に含まれます。
 
 | Package | Version | License | Scope |
 |---|---|---|---|
@@ -31,7 +31,7 @@
 | `@codemirror/search` | 6.7.3 | MIT | runtime |
 | `@codemirror/state` | 6.7.6 | MIT | runtime |
 | `@codemirror/streamparser` | 6.0.0 | MIT | runtime |
-| `@codemirror/view` | 6.44.2 | MIT | runtime |
+| `@codemirror/view` | 6.44.3 | MIT | runtime |
 | `@esbuild/aix-ppc64` | 0.28.2 | MIT | dev |
 | `@esbuild/android-arm` | 0.28.2 | MIT | dev |
 | `@esbuild/android-arm64` | 0.28.2 | MIT | dev |
@@ -188,7 +188,7 @@
 | `path-to-regexp` | 0.1.13 | MIT | runtime |
 | `picocolors` | 1.1.1 | ISC | dev |
 | `picomatch` | 4.0.7 | MIT | dev |
-| `playwright-core` | 1.65.2 | Apache-2.0 | dev |
+| `playwright-core` | 1.66.0 | Apache-2.0 | dev |
 | `postcss` | 8.5.34 | MIT | dev |
 | `proxy-addr` | 2.0.8 | MIT | runtime |
 | `qs` | 6.16.3 | BSD-3-Clause | runtime |
@@ -231,7 +231,7 @@
 | `vary` | 1.1.2 | MIT | runtime |
 | `vite` | 7.3.8 | MIT | dev |
 | `w3c-keyname` | 2.2.8 | MIT | runtime |
-| `web-tree-sitter` | 0.27.2 | MIT | runtime |
+| `web-tree-sitter` | 0.27.3 | MIT | runtime |
 | `wrap-ansi` | 7.0.0 | MIT | dev |
 | `y18n` | 5.0.8 | ISC | dev |
 | `yallist` | 3.1.1 | ISC | dev |

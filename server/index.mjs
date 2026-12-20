@@ -531,8 +531,8 @@ app.post('/api/repl/start', async (req, res) => {
     session.id = id;
     session.maxTimer = setTimeout(() => {
       if (replSessions.get(id)?.session === session) {
-        session.close();
         replSessions.delete(id);
+        void session.close().catch(() => {});
       }
     }, 30 * 60 * 1000);
     session.maxTimer.unref?.();
@@ -545,14 +545,19 @@ app.post('/api/repl/start', async (req, res) => {
 });
 
 app.get('/api/repl/poll', (req, res) => {
-  const entry = replSessions.get(String(req.query.sessionId || ''));
+  const id = String(req.query.sessionId || '');
+  const entry = replSessions.get(id);
   if (!entry) {
-    // Polling races with close are normal; return 200 so browsers do not log
-    // a failed network request while a modal is shutting down.
-    return res.json({ ok: true, missing: true, alive: false, exitCode: null, output: '' });
+    // Polling races with close are normal; return 200 with the same protocol
+    // shape so browsers do not log a failed network request while shutting down.
+    return res.json({
+      ok: true, missing: true, sessionId: id,
+      revision: 0, outputStart: 0, outputEnd: 0, output: '',
+      alive: false, exitCode: null,
+    });
   }
   const session = entry.session;
-  res.json({ ok: true, alive: session.alive, exitCode: session.exitCode, output: session.output });
+  res.json({ ok: true, sessionId: id, ...session.snapshot() });
 });
 
 app.post('/api/repl/input', (req, res) => {
@@ -561,19 +566,51 @@ app.post('/api/repl/input', (req, res) => {
   const input = typeof req.body?.input === 'string' ? req.body.input : '';
   if (!input.trim()) return res.status(400).json({ ok: false, error: '式を入力してください' });
   if (input.length > 20_000) return res.status(400).json({ ok: false, error: '入力が長すぎます（上限 20,000 文字）' });
+  const rawRequestId = typeof req.body?.requestId === 'string' ? req.body.requestId.trim() : '';
+  if (rawRequestId.length > 200) {
+    return res.status(400).json({ ok: false, error: 'requestId が長すぎます（上限 200 文字）' });
+  }
+  const requestId = rawRequestId || randomSessionId('req');
   const session = entry.session;
-  if (!session.write(input)) return res.status(410).json({ ok: false, error: 'REPL は終了しています' });
-  res.json({ ok: true });
+  const result = session.submitInput(input, requestId);
+  if (!result.accepted) {
+    if (result.reason === 'ended') {
+      return res.status(410).json({ ok: false, error: 'REPL は終了しています', reason: 'ended' });
+    }
+    if (result.reason === 'busy' || result.reason === 'lost') {
+      return res.status(409).json({
+        ok: false,
+        error: result.reason === 'lost'
+          ? '前の評価の出力境界が失われたため、このセッションでは入力できません'
+          : '前の評価がまだ完了していません',
+        reason: result.reason,
+      });
+    }
+    return res.status(500).json({ ok: false, error: result.error || 'REPL への入力に失敗しました', reason: result.reason });
+  }
+  res.json({
+    ok: true,
+    sessionId: String(req.body?.sessionId || ''),
+    requestId: result.requestId,
+    acceptedAtOutputEnd: result.acceptedAtOutputEnd,
+    acceptedRevision: result.acceptedRevision,
+  });
 });
 
 app.post('/api/repl/close', async (req, res) => {
   const id = String(req.body?.sessionId || '');
   const entry = replSessions.get(id);
-  if (!entry) return res.json({ ok: true });
+  if (!entry) return res.json({ ok: true, alreadyClosed: true });
   replSessions.delete(id);
   clearTimeout(entry.session.maxTimer);
-  await entry.session.close().catch(() => {});
-  res.json({ ok: true });
+  try {
+    await entry.session.close();
+    res.json({ ok: true });
+  } catch (err) {
+    // Do not report a cleanup failure as success. The session slot is freed
+    // and repeated close remains idempotent.
+    res.status(500).json({ ok: false, error: describeError(err) });
+  }
 });
 
 /**

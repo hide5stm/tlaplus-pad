@@ -5,6 +5,20 @@ The following third-party components are used by TLA+ Pad. This repository
 does not bundle the TLA+ Tools jar in Git. It is downloaded by
 `scripts/fetch-tla2tools.sh` from a SHA-256-pinned mirror release.
 
+## SPDX License List identifier snapshot
+
+- Component: SPDX License List identifier list (validation metadata only)
+- Version: 3.29.0 (releaseDate 2026-09-16T00:00:00Z)
+- Source: https://spdx.org/licenses/licenses.json
+- Source JSON SHA-256: `001f86240a9eee4fef6fb92911d8daafc3811b24a62859be325d83a8b06de99e`
+- License/terms: SPDX License List technical report/documentation license is
+  CC-BY-3.0 (https://creativecommons.org/licenses/by/3.0/); see
+  https://github.com/spdx/license-list-data and
+  https://github.com/spdx/license-list-XML for generated-data terms.
+- Use: offline validation of a single SPDX License List identifier in example
+  and third-party metadata (`shared/spdx-licenses.js`); no license texts are
+  bundled in this snapshot.
+
 ## TLA+ Tools (tla2tools.jar)
 
 - Component: TLA+ Tools 2.0 (release v1.8.0)

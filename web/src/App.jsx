@@ -13,6 +13,8 @@ import { COURSE, SAMPLES } from './samples.js';
 import SymbolPalette from './learning/SymbolPalette.jsx';
 import ReplCourseModal from './learning/ReplCourseModal.jsx';
 import LanguageComparisonModal from './learning/LanguageComparisonModal.jsx';
+import { ReplSessionClient } from './learning/repl-client.js';
+import CourseMetaDetails from './learning/CourseMetaDetails.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
@@ -144,19 +146,8 @@ const COURSE_EXPECTED_LABELS = {
   deadlock: '✕ デッドロック',
 };
 
-const PROVENANCE_LABELS = {
-  original: '独自実装（教育用モデル）',
-  adapted: '既存モデルを改変',
-  'third-party': '第三者提供',
-  unverified: '出所未確認',
-};
-
 function courseExpectedLabel(expected) {
   return COURSE_EXPECTED_LABELS[expected] || expected;
-}
-
-function provenanceLabel(provenance) {
-  return PROVENANCE_LABELS[provenance] || provenance || '未記載';
 }
 
 function loadCourseProgress() {
@@ -170,7 +161,7 @@ function loadCourseProgress() {
 
 function matchesCourseExpected(result, expected) {
   const kind = result?.outcome?.kind;
-  if (expected === 'success') return Boolean(result?.ok) && (kind === 'success' || result?.exhaustive === true);
+  if (expected === 'success') return Boolean(result?.ok) && kind === 'success' && result?.exhaustive === true && result?.outcome?.exhaustive === true;
   if (expected === 'invariant-violation') return kind === 'invariant-violation';
   if (expected === 'deadlock') return kind === 'deadlock';
   return false;
@@ -3325,134 +3316,84 @@ function HistoryPanel({
 }
 
 function ReplModal({ options, onClose, initialInput = '', onOpenCourse = null }) {
-  const [sessionId, setSessionId] = useState(null);
-  const [output, setOutput] = useState('');
+  const [clientState, setClientState] = useState({
+    phase: 'starting', starting: true, ready: false, alive: false, output: '',
+    error: '', startupPromptSeen: false, commandRunning: false,
+  });
   const [input, setInput] = useState(initialInput || '');
-  const [alive, setAlive] = useState(true);
-  const [starting, setStarting] = useState(true);
-  const [error, setError] = useState('');
-  const sessionRef = useRef(null);
+  const [localError, setLocalError] = useState('');
+  const [sending, setSending] = useState(false);
+  const clientRef = useRef(null);
+  const mountedRef = useRef(true);
   const outputRef = useRef(null);
   const inputRef = useRef(null);
 
-  const closeSession = async () => {
-    const id = sessionRef.current;
-    sessionRef.current = null;
-    if (id) {
-      try {
-        await fetch('/api/repl/close', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId: id }),
-          keepalive: true,
-        });
-      } catch { /* ignore */ }
-    }
-    onClose();
-  };
-
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/repl/start', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ options }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        if (cancelled) {
-          fetch('/api/repl/close', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ sessionId: data.sessionId }),
-            keepalive: true,
-          }).catch(() => {});
-          return;
-        }
-        sessionRef.current = data.sessionId;
-        setSessionId(data.sessionId);
-        setStarting(false);
-        requestAnimationFrame(() => inputRef.current?.focus());
-      } catch (err) {
-        if (!cancelled) {
-          setError(String(err?.message || err));
-          setStarting(false);
-          setAlive(false);
-        }
-      }
-    })();
+    mountedRef.current = true;
+    const client = new ReplSessionClient({
+      pollIntervalMs: 300,
+      onState: (next) => {
+        if (mountedRef.current) setClientState(next);
+      },
+    });
+    clientRef.current = client;
+    void client.start(options).then((id) => {
+      if (id && mountedRef.current) requestAnimationFrame(() => inputRef.current?.focus());
+    });
     return () => {
-      cancelled = true;
-      const id = sessionRef.current;
-      sessionRef.current = null;
-      if (id) {
-        fetch('/api/repl/close', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId: id }),
-          keepalive: true,
-        }).catch(() => {});
-      }
+      mountedRef.current = false;
+      clientRef.current = null;
+      void client.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!sessionId) return undefined;
-    let stopped = false;
-    const poll = async () => {
-      try {
-        const res = await fetch(`/api/repl/poll?sessionId=${encodeURIComponent(sessionId)}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!stopped && data.ok) {
-          if (data.missing) {
-            setAlive(false);
-            return;
-          }
-          setOutput(data.output || '');
-          setAlive(Boolean(data.alive));
-        }
-      } catch { /* retry */ }
-    };
-    poll();
-    const timer = setInterval(poll, 350);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [sessionId]);
-
-  useEffect(() => {
     if (outputRef.current) outputRef.current.scrollTop = outputRef.current.scrollHeight;
-  }, [output]);
+  }, [clientState.output]);
+
+  const closeSession = async () => {
+    const client = clientRef.current;
+    clientRef.current = null;
+    mountedRef.current = false;
+    if (client) await client.dispose();
+    onClose();
+  };
+
+  const ready = clientState.phase === 'ready' && clientState.alive;
+  const alive = clientState.alive;
+  const starting = clientState.phase === 'idle' || clientState.phase === 'starting'
+    || (!clientState.startupPromptSeen && alive);
+  const output = clientState.output || '';
+  const error = localError || clientState.error || '';
 
   const send = async (value) => {
-    const text = value ?? input;
-    if (!sessionId || !alive || !text.trim()) return;
-    setError('');
+    const client = clientRef.current;
+    const text = String(value ?? input).trim();
+    if (!client || !ready || sending || !text) return;
+    setLocalError('');
+    setSending(true);
     try {
-      const res = await fetch('/api/repl/input', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId, input: text }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      if (value == null) setInput('');
-    } catch (err) {
-      setError(String(err?.message || err));
+      const result = await client.submitCommand(text);
+      if (!result?.ok) {
+        if (!result?.stale && result?.error) setLocalError(result.error);
+      } else if (value == null) {
+        setInput('');
+      }
+    } finally {
+      setSending(false);
     }
   };
 
   return (
-    <div className="modal-backdrop repl-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closeSession(); }}>
+    <div className="modal-backdrop repl-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) void closeSession(); }}>
       <div className="repl-modal" role="dialog" aria-modal="true" aria-label="TLA+ REPL">
         <div className="about-head">
           <div>
             <h2>TLA+ REPL</h2>
             <p>定数レベルの TLA+ 式を対話的に評価します（現在の仕様は読み込みません）</p>
           </div>
-          <button className="about-close" onClick={closeSession} title="閉じる">×</button>
+          <button className="about-close" onClick={() => void closeSession()} title="閉じる">×</button>
         </div>
         <div className="repl-status">
           <span className={`repl-badge ${starting ? 'starting' : alive ? 'alive' : 'ended'}`}>
@@ -3467,22 +3408,22 @@ function ReplModal({ options, onClose, initialInput = '', onOpenCourse = null })
         </div>
         {error && <div className="repl-error">{error}</div>}
         <pre className="repl-output" ref={outputRef}>{output || (starting ? 'REPL を起動しています…' : '')}</pre>
-        <form className="repl-form" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+        <form className="repl-form" onSubmit={(e) => { e.preventDefault(); void send(input); }}>
           <span className="repl-prompt">(tla+)</span>
           <input
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="例: 1 + 2  /  {1, 2} \cup {3}"
-            disabled={!alive || starting}
+            disabled={!ready || sending}
             aria-label="REPL 入力"
           />
-          <button className="primary" type="submit" disabled={!alive || starting || !input.trim()}>実行</button>
+          <button className="primary" type="submit" disabled={!ready || sending || !input.trim()}>実行</button>
         </form>
         <div className="repl-examples">
           <span>例:</span>
           {['1 + 2', '2 * (3 + 4)', '\A x \in {1, 2} : x > 0'].map((expr) => (
-            <button key={expr} className="tool" onClick={() => send(expr)} disabled={!alive || starting}>{expr}</button>
+            <button key={expr} className="tool" onClick={() => void send(expr)} disabled={!ready || sending}>{expr}</button>
           ))}
         </div>
         <div className="repl-note">計算結果は TLC の REPL が返します。終了は右上の × または背景クリックで行います。</div>
@@ -3783,21 +3724,7 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpen
                 <div className="course-concepts">
                   {item.concepts.map((c) => <span key={c}>{c}</span>)}
                 </div>
-                {item.meta && (
-                  <details className="course-meta">
-                    <summary>出所・ライセンス・制約</summary>
-                    <dl>
-                      <dt>ライセンス</dt>
-                      <dd>{item.meta.license}</dd>
-                      <dt>出所</dt>
-                      <dd>{provenanceLabel(item.meta.provenance)}{item.meta.provenanceNote ? ` — ${item.meta.provenanceNote}` : ''}</dd>
-                      <dt>参考</dt>
-                      <dd>{(item.meta.references || []).join(' / ')}</dd>
-                      <dt>制約</dt>
-                      <dd>{item.meta.limitations}</dd>
-                    </dl>
-                  </details>
-                )}
+                {item.meta && <CourseMetaDetails meta={item.meta} />}
                 <div className="course-actions">
                   <span className={`course-state ${completed ? 'done' : ''}`}>{completed ? '✓ 完了' : '未完了'}</span>
                   <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>

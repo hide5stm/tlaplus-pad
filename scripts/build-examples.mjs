@@ -221,7 +221,10 @@ async function buildExamples(rootManifest) {
     }
     const spec = await readText(path.join(dir, manifest.spec), `${where}/${manifest.spec}`);
     const cfg = await readText(path.join(dir, manifest.cfg), `${where}/${manifest.cfg}`);
+    const licenseText = await readText(path.join(dir, 'LICENSE'), `${where}/LICENSE`);
+    if (!spec.trim()) fail(`${where}/${manifest.spec}: spec file is empty`);
     if (!cfg.trim()) fail(`${where}/${manifest.cfg}: cfg file is empty`);
+    if (!licenseText.trim()) fail(`${where}/LICENSE: license file is empty`);
     validateSpecModuleName(spec, manifest.spec, `${where}/${manifest.spec}`);
 
     const entry = {
@@ -242,6 +245,7 @@ async function buildExamples(rootManifest) {
       provenanceNote: manifest.provenanceNote,
       references: manifest.references,
       limitations: manifest.limitations,
+      licenseText,
     };
     // Optional provenance details for third-party/adapted examples.
     for (const key of ['author', 'sourceUrl', 'sourceRevision', 'modifications', 'attribution']) {

@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core';
 import { zipSync, strToU8 } from 'fflate';
 import fs from 'node:fs/promises';
 import { COURSE, SAMPLES } from '../src/samples.js';
+import { checkExampleResult } from '../src/learning/example-check.js';
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { extractReplResult, stripAnsi } from '../src/learning/repl.js';
 
@@ -790,34 +791,38 @@ async function verifySample(key) {
   return events.find((e) => e.type === 'result');
 }
 
-const diningDeadlock = await verifySample('dining-deadlock');
-check('食事する哲学者のデッドロック例題を検出する',
-  diningDeadlock?.ok === false && diningDeadlock?.outcome?.kind === 'deadlock',
-  diningDeadlock?.outcome?.kind);
-const diningSafe = await verifySample('dining-safe');
-check('順序付けした食事する哲学者はデッドロックしない',
-  diningSafe?.ok === true && diningSafe?.outcome?.kind === 'success',
-  diningSafe?.outcome?.kind);
-const byzantineBug = await verifySample('byzantine-bug');
-check('ビザンチン将軍の背叛司令官で合意違反を検出する',
-  byzantineBug?.ok === false && byzantineBug?.outcome?.kind === 'invariant-violation',
-  byzantineBug?.outcome?.kind);
-const byzantineOk = await verifySample('byzantine-ok');
-check('ビザンチン将軍の忠実司令官で合意が成立する',
-  byzantineOk?.ok === true && byzantineOk?.outcome?.kind === 'success',
-  byzantineOk?.outcome?.kind);
-const simpleCounter = await verifySample('simple-counter');
-check('状態機械カウンタ例題を検証できる',
-  simpleCounter?.ok === true && simpleCounter?.outcome?.kind === 'success',
-  simpleCounter?.outcome?.kind);
-const trafficLight = await verifySample('traffic-light');
-check('信号機の安全性例題を検証できる',
-  trafficLight?.ok === true && trafficLight?.outcome?.kind === 'success',
-  trafficLight?.outcome?.kind);
-const producerConsumer = await verifySample('producer-consumer');
-check('生産者と消費者の例題を検証できる',
-  producerConsumer?.ok === true && producerConsumer?.outcome?.kind === 'success',
-  producerConsumer?.outcome?.kind);
+const checkedExampleIds = new Set();
+for (const item of COURSE) {
+  if (!item?.key || checkedExampleIds.has(item.key)) {
+    check(`教材一覧 ${String(item?.key)}`, false, `duplicate or empty example id (${String(item?.key)})`);
+    continue;
+  }
+  checkedExampleIds.add(item.key);
+  const startedAt = Date.now();
+  let result = null;
+  let thrown = '';
+  try {
+    result = await verifySample(item.key);
+  } catch (err) {
+    thrown = String(err?.message || err);
+  }
+  const elapsed = Date.now() - startedAt;
+  const verdict = checkExampleResult(item.expected, result);
+  const stats = result?.stats || {};
+  const jarHash = healthState?.versions?.tlaTools?.sha256 || 'unknown';
+  const detail = [
+    `id=${item.key}`, `expected=${item.expected}`, `actual=${verdict.actual}`,
+    `states=${stats.distinct ?? '—'}`, `generated=${stats.generated ?? '—'}`, `depth=${stats.depth ?? '—'}`,
+    `time=${elapsed}ms`, `jar=${jarHash.slice(0, 12)}`,
+    ...(thrown ? [`error=${thrown}`] : []),
+    ...(verdict.reason ? [`reason=${verdict.reason}`] : []),
+  ].join(' ');
+  console.log(`[tlc-example] ${detail}`);
+  check(`教材 ${item.chapter} ${item.key} (${item.expected})`, verdict.ok, detail);
+}
+check('全教材が一覧から検査される（0件・重複なし）',
+  COURSE.length > 0 && checkedExampleIds.size === COURSE.length,
+  `checked=${checkedExampleIds.size}/${COURSE.length}`);
 
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
@@ -827,11 +832,16 @@ await page.waitForTimeout(100);
 const courseCards = await page.locator('.course-card').count();
 check('例題コースに教科書例題が並ぶ', courseCards === COURSE.length, `cards=${courseCards}`);
 const firstMeta = page.locator('.course-meta').first();
-await firstMeta.locator('summary').click();
+await firstMeta.locator('summary').first().click();
 const metaText = await firstMeta.innerText();
 check('例題の出所・ライセンス・制約を確認できる',
   /MIT/.test(metaText) && /出所未確認/.test(metaText) && /参考/.test(metaText) && /制約/.test(metaText),
   metaText.replace(/\n/g, ' | ').slice(0, 100));
+const licenseDetails = firstMeta.locator('.course-license-text');
+await licenseDetails.locator('summary').click();
+check('例題のライセンス全文をUIで確認できる',
+  /MIT License/.test(await licenseDetails.locator('pre').innerText()),
+  (await licenseDetails.locator('pre').innerText()).slice(0, 48).replace(/\n/g, ' | '));
 await page.screenshot({ path: OUT + 'shot-course.png' });
 const diningCard = page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' });
 await diningCard.locator('.course-actions .primary').click();
@@ -846,7 +856,7 @@ await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const progressText = await page.locator('.course-progress-text').innerText();
 const diningState = await page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' }).locator('.course-state').innerText();
-check('期待結果と一致した例題が完了になる', /完了 1 \/ 10/.test(progressText) && /完了/.test(diningState),
+check('期待結果と一致した例題が完了になる', new RegExp(`完了 1 / ${COURSE.length}`).test(progressText) && /完了/.test(diningState),
   `${progressText} / ${diningState}`);
 const nextText = await page.locator('.course-next').innerText();
 check('次のおすすめ例題が表示される', /次のおすすめ/.test(nextText) && /状態と不変条件/.test(nextText), nextText.replace(/\n/g, ' | ').slice(0, 100));
@@ -861,10 +871,10 @@ await page.waitForSelector('.course-btn');
 await page.locator('.course-btn').click();
 await page.waitForSelector('.course-modal');
 const persistedProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗がリロード後も保持される', /完了 1 \/ 10/.test(persistedProgress), persistedProgress);
+check('例題コースの進捗がリロード後も保持される', new RegExp(`完了 1 / ${COURSE.length}`).test(persistedProgress), persistedProgress);
 await page.locator('.course-toolbar button', { hasText: '進捗をリセット' }).click();
 const resetProgress = await page.locator('.course-progress-text').innerText();
-check('例題コースの進捗をリセットできる', /完了 0 \/ 10/.test(resetProgress), resetProgress);
+check('例題コースの進捗をリセットできる', new RegExp(`完了 0 / ${COURSE.length}`).test(resetProgress), resetProgress);
 await page.locator('.course-modal button', { hasText: '言語対比' }).click();
 await page.waitForSelector('.comparison-modal');
 const comparisonText = await page.locator('.comparison-modal').innerText();
@@ -1274,6 +1284,191 @@ check('基礎演習の進捗を独立してリセットできる',
   (await page.locator('.repl-lesson.completed').count()) === 0);
 await page.locator('.repl-course-modal .about-close').click();
 await page.waitForSelector('.repl-course-modal', { state: 'detached' });
+
+// --- 14. D01/D02 REPL protocol, timeout and stale-response UI/API tests ---
+const apiPostJson = async (path, data) => {
+  const res = await page.request.post(new URL(path, APP_URL).toString(), { data });
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status(), json };
+};
+const apiGetJson = async (path) => {
+  const res = await page.request.get(new URL(path, APP_URL).toString());
+  const json = await res.json().catch(() => ({}));
+  return { status: res.status(), json };
+};
+
+// 14a. Server protocol API: offsets, ack, duplicate close, missing snapshot, slot recovery
+{
+  const started = await apiPostJson('/api/repl/start', { options: { memoryMb: 512 } });
+  check('REPL API を起動できる', started.status === 200 && started.json.ok === true && typeof started.json.sessionId === 'string');
+  let snapshot = null;
+  if (started.json.sessionId) {
+    const sid = started.json.sessionId;
+    for (let i = 0; i < 50; i++) {
+      await sleep(150);
+      const p = await apiGetJson(`/api/repl/poll?sessionId=${encodeURIComponent(sid)}`);
+      snapshot = p.json;
+      if (snapshot.output && snapshot.output.trimEnd().endsWith('(tla+)')) break;
+    }
+    check('REPL poll が絶対オフセットと revision を返す',
+      Number.isInteger(snapshot?.revision) && Number.isInteger(snapshot?.outputStart)
+      && Number.isInteger(snapshot?.outputEnd)
+      && snapshot.output.length === snapshot.outputEnd - snapshot.outputStart
+      && snapshot.sessionId === sid && snapshot.alive === true,
+      `rev=${snapshot?.revision} [${snapshot?.outputStart},${snapshot?.outputEnd}) len=${snapshot?.output?.length}`);
+    const boundary = snapshot.outputEnd;
+    const ack = await apiPostJson('/api/repl/input', { sessionId: sid, input: '1 + 1', requestId: 'e2e-proto-1' });
+    check('REPL input が受理境界と requestId を返す',
+      ack.status === 200 && ack.json.ok === true && ack.json.requestId === 'e2e-proto-1'
+      && ack.json.acceptedAtOutputEnd === boundary && Number.isInteger(ack.json.acceptedRevision),
+      JSON.stringify(ack.json));
+    let fresh = '';
+    for (let i = 0; i < 50; i++) {
+      await sleep(150);
+      const p = await apiGetJson(`/api/repl/poll?sessionId=${encodeURIComponent(sid)}`);
+      snapshot = p.json;
+      if (snapshot.outputStart <= boundary && snapshot.outputEnd > boundary) {
+        const segment = snapshot.output.slice(boundary - snapshot.outputStart);
+        if (segment.trimEnd().endsWith('(tla+)')) { fresh = segment; break; }
+      }
+    }
+    check('REPL の受理後出力だけを切り出せる',
+      fresh.trim() === '2\n(tla+)' && snapshot.output.length === snapshot.outputEnd - snapshot.outputStart,
+      JSON.stringify(fresh));
+    const close1 = await apiPostJson('/api/repl/close', { sessionId: sid });
+    const close2 = await apiPostJson('/api/repl/close', { sessionId: sid });
+    const missing = await apiGetJson(`/api/repl/poll?sessionId=${encodeURIComponent(sid)}`);
+    check('REPL close は冪等で missing poll も同形を返す',
+      close1.status === 200 && close1.json.ok === true
+      && close2.status === 200 && close2.json.ok === true && close2.json.alreadyClosed === true
+      && missing.status === 200 && missing.json.missing === true && missing.json.alive === false
+      && missing.json.outputEnd === missing.json.outputStart,
+      `${JSON.stringify(close2.json)} ${JSON.stringify(missing.json)}`);
+    const restarted = await apiPostJson('/api/repl/start', { options: { memoryMb: 512 } });
+    check('REPL close 後にセッション枠を再取得できる',
+      restarted.status === 200 && restarted.json.ok === true && restarted.json.sessionId !== sid);
+    if (restarted.json.sessionId) {
+      await apiPostJson('/api/repl/close', { sessionId: restarted.json.sessionId });
+    }
+  }
+}
+
+let latestReplPoll = null;
+const onReplPollResponse = async (res) => {
+  if (!/\/api\/repl\/poll/.test(res.url())) return;
+  try {
+    const data = await res.json();
+    if (data?.ok && !data.missing && typeof data.output === 'string') latestReplPoll = data;
+  } catch { /* ignore */ }
+};
+page.on('response', onReplPollResponse);
+
+async function openBasicCourseModal() {
+  await page.locator('.course-btn').click();
+  await page.waitForSelector('.course-modal');
+  await page.getByRole('button', { name: '基礎演習（REPL）', exact: true }).click();
+  await page.waitForSelector('.repl-course-modal');
+  await page.waitForFunction(
+    () => /接続中/.test(document.querySelector('.repl-badge')?.textContent || ''),
+    null, { timeout: 30000 },
+  );
+  await page.waitForFunction(() => {
+    const out = document.querySelector('.repl-exercise-output pre')?.textContent || '';
+    return /\(tla\+\)/.test(out);
+  }, null, { timeout: 15000 });
+  for (let i = 0; i < 20 && !latestReplPoll?.output?.trimEnd().endsWith('(tla+)'); i++) await sleep(150);
+}
+
+// 14b. Stale poll response (lower revision) must not update UI state or score an attempt
+{
+  latestReplPoll = null;
+  await openBasicCourseModal();
+  const inputPattern = /\/api\/repl\/input$/;
+  const pollPattern = /\/api\/repl\/poll(\?|$)/;
+  let inputAcked = false;
+  let staleSent = false;
+  const staleInputRoute = async (route) => {
+    if (!latestReplPoll) { await route.continue(); return; }
+    const body = JSON.parse(route.request().postData() || '{}');
+    const snap = latestReplPoll;
+    inputAcked = true;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true, sessionId: snap.sessionId, requestId: body.requestId,
+        acceptedAtOutputEnd: snap.outputEnd, acceptedRevision: snap.revision,
+      }),
+    });
+  };
+  const stalePollRoute = async (route) => {
+    if (inputAcked && !staleSent && latestReplPoll) {
+      staleSent = true;
+      const snap = latestReplPoll;
+      const fakeOutput = `${snap.output}TRUE\n(tla+) `;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true, sessionId: snap.sessionId, revision: Math.max(0, snap.revision - 1),
+          outputStart: snap.outputStart, outputEnd: snap.outputStart + fakeOutput.length,
+          output: fakeOutput, alive: true, exitCode: null,
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  };
+  await page.route(inputPattern, staleInputRoute);
+  await page.route(pollPattern, stalePollRoute);
+  await page.getByRole('button', { name: '実行して判定' }).click();
+  await page.waitForFunction(() => /評価中/.test(document.querySelector('.repl-exercise-actions button.primary')?.textContent || ''), null, { timeout: 5000 });
+  await page.waitForTimeout(900);
+  check('古い poll 応答を UI 状態・採点に反映しない',
+    staleSent && (await page.locator('.repl-feedback').count()) === 0
+    && /完了 0 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()),
+    `staleSent=${staleSent} progress=${await page.locator('.repl-course-modal .course-progress-text').innerText()}`);
+  await page.unroute(inputPattern, staleInputRoute);
+  await page.unroute(pollPattern, stalePollRoute);
+  await page.locator('.repl-course-modal .about-close').click();
+  await page.waitForSelector('.repl-course-modal', { state: 'detached' });
+}
+
+// 14c. Timeout UI/API combination: fake an accepted input that never produces a prompt
+{
+  latestReplPoll = null;
+  await openBasicCourseModal();
+  const inputPattern = /\/api\/repl\/input$/;
+  const timeoutInputRoute = async (route) => {
+    if (!latestReplPoll) { await route.continue(); return; }
+    const body = JSON.parse(route.request().postData() || '{}');
+    const snap = latestReplPoll;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true, sessionId: snap.sessionId, requestId: body.requestId,
+        acceptedAtOutputEnd: snap.outputEnd, acceptedRevision: snap.revision,
+      }),
+    });
+  };
+  await page.route(inputPattern, timeoutInputRoute);
+  await page.getByRole('button', { name: '実行して判定' }).click();
+  await page.waitForFunction(
+    () => /タイムアウト/.test(document.querySelector('.repl-error')?.textContent || ''),
+    null, { timeout: 25000 },
+  );
+  check('REPL タイムアウト後に誤判定せずエラー表示する',
+    /タイムアウト/.test(await page.locator('.repl-error').innerText())
+    && (await page.locator('.repl-feedback').count()) === 0
+    && (await page.locator('.repl-lesson.completed').count()) === 0
+    && /完了 0 \/ 10/.test(await page.locator('.repl-course-modal .course-progress-text').innerText()),
+    await page.locator('.repl-error').innerText());
+  await page.unroute(inputPattern, timeoutInputRoute);
+  await page.locator('.repl-course-modal .about-close').click();
+  await page.waitForSelector('.repl-course-modal', { state: 'detached' });
+}
+page.off('response', onReplPollResponse);
 
 check('ブラウザコンソールエラーなし', consoleErrors.length === 0 && badResponses.length === 0,
   `${consoleErrors.slice(0, 3).join(' / ')} || HTTP: ${badResponses.slice(0, 3).join(' / ')}`);

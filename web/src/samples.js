@@ -15,6 +15,7 @@ for (const example of EXAMPLE_DATA) {
     provenanceNote: example.provenanceNote,
     references: example.references,
     limitations: example.limitations,
+    licenseText: example.licenseText,
   };
   for (const key of ['author', 'sourceUrl', 'sourceRevision', 'modifications', 'attribution']) {
     if (example[key] !== undefined) meta[key] = example[key];

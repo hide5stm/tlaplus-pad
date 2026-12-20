@@ -51,6 +51,7 @@ TLA+ と PlusCal（C-syntax）のためのブラウザ IDE です。コード補
 ├── docs/course.md          # 例題コース
 ├── docs/examples.md        # 例題データの外部ファイル化
 ├── docs/language-comparison.md # C / PlusCal / TLA+ 対比ガイド
+├── docs/repl-response-protocol.md # REPL 応答・値比較プロトコル設計
 ├── examples/               # 例題・コース・REPL演習・対比ガイドの外部データ
 ├── docs/learning.md        # 記号辞典・Hover・パレット・Unicode・REPL 演習
 ├── shared/tla-unicode.js   # ASCII ↔ Unicode 演算子対応表（フロント・API 共用）
