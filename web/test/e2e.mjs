@@ -832,11 +832,16 @@ await page.waitForTimeout(100);
 const courseCards = await page.locator('.course-card').count();
 check('例題コースに教科書例題が並ぶ', courseCards === COURSE.length, `cards=${courseCards}`);
 const firstMeta = page.locator('.course-meta').first();
-await firstMeta.locator('summary').click();
+await firstMeta.locator('summary').first().click();
 const metaText = await firstMeta.innerText();
 check('例題の出所・ライセンス・制約を確認できる',
   /MIT/.test(metaText) && /出所未確認/.test(metaText) && /参考/.test(metaText) && /制約/.test(metaText),
   metaText.replace(/\n/g, ' | ').slice(0, 100));
+const licenseDetails = firstMeta.locator('.course-license-text');
+await licenseDetails.locator('summary').click();
+check('例題のライセンス全文をUIで確認できる',
+  /MIT License/.test(await licenseDetails.locator('pre').innerText()),
+  (await licenseDetails.locator('pre').innerText()).slice(0, 48).replace(/\n/g, ' | '));
 await page.screenshot({ path: OUT + 'shot-course.png' });
 const diningCard = page.locator('.course-card', { hasText: '食事する哲学者：デッドロック' });
 await diningCard.locator('.course-actions .primary').click();

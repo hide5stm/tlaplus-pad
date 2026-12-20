@@ -19,7 +19,11 @@ import {
   validateRootManifest, validateExampleManifest, validateSpecModuleName,
   validateReplCourseData, validateGuideData,
 } from '../../scripts/build-examples.mjs';
+import { SPDX_LIST_METADATA, SPDX_LICENSE_IDS } from '../../shared/spdx-licenses.js';
 import { checkExampleResult } from '../src/learning/example-check.js';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import CourseMetaDetails from '../src/learning/CourseMetaDetails.js';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -331,7 +335,31 @@ test('every example has valid provenance, license, references and limitations me
     assert.notDeepEqual(validateExampleMetadata(broken), [], `missing ${key} must fail`);
   }
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'ftp://bad.example/x' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'https://?' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: '' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'https://user:pass@example.org/x' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: 'not-a-license' }), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'adapted', author: '' }), []);
+  assert.ok(EXAMPLE_METADATA.counter.licenseText.includes('MIT License'));
+  assert.ok(SPDX_LIST_METADATA.licenseListVersion && SPDX_LICENSE_IDS.has('MIT'));
+  assert.equal(SPDX_LICENSE_IDS.has('not-a-license'), false);
+});
+
+test('provenance/license UI renders attribution as text without executing HTML (T04-07)', () => {
+  const meta = {
+    license: 'CC-BY-4.0', provenance: 'third-party', provenanceNote: 'note',
+    author: 'A <img src=x onerror=alert(1)>', sourceUrl: 'https://example.org/spec',
+    sourceRevision: 'rev1', modifications: 'mod', references: ['ref'],
+    limitations: 'limit', attribution: '<script>alert(1)</script>',
+    licenseText: 'License <b>text</b>',
+  };
+  assert.deepEqual(validateExampleMetadata(meta), []);
+  const html = renderToStaticMarkup(React.createElement(CourseMetaDetails, { meta }));
+  assert.equal(html.includes('<script>alert(1)</script>'), false);
+  assert.equal(html.includes('<img src=x onerror=alert(1)>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('License &lt;b&gt;text&lt;/b&gt;'));
 });
 
 test('example TLC result classifier rejects partial/error results', () => {

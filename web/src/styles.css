@@ -2185,3 +2185,21 @@ button.tool.on { color: var(--text); border-color: var(--accent); background: #1
 .comparison-caveats strong { display: inline-block; margin-bottom: 2px; }
 .comparison-caveats ul { margin: 0; padding-left: 18px; }
 .comparison-caveats li { margin: 1px 0; }
+
+.course-license-text { margin-top: 6px; }
+.course-license-text summary { cursor: pointer; color: #9cc7ff; font-size: 10.5px; }
+.course-license-text pre {
+  margin: 5px 0 0;
+  padding: 7px 8px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #0b1119;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+}

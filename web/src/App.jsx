@@ -14,6 +14,7 @@ import SymbolPalette from './learning/SymbolPalette.jsx';
 import ReplCourseModal from './learning/ReplCourseModal.jsx';
 import LanguageComparisonModal from './learning/LanguageComparisonModal.jsx';
 import { ReplSessionClient } from './learning/repl-client.js';
+import CourseMetaDetails from './learning/CourseMetaDetails.js';
 import { analyzeWorkspace, wordAt, KIND_LABELS } from './symbols.js';
 import { resolveBinding } from './scopes.js';
 import { parseConfig, serializeConfig, validateConfig } from './configModel.js';
@@ -145,19 +146,8 @@ const COURSE_EXPECTED_LABELS = {
   deadlock: '✕ デッドロック',
 };
 
-const PROVENANCE_LABELS = {
-  original: '独自実装（教育用モデル）',
-  adapted: '既存モデルを改変',
-  'third-party': '第三者提供',
-  unverified: '出所未確認',
-};
-
 function courseExpectedLabel(expected) {
   return COURSE_EXPECTED_LABELS[expected] || expected;
-}
-
-function provenanceLabel(provenance) {
-  return PROVENANCE_LABELS[provenance] || provenance || '未記載';
 }
 
 function loadCourseProgress() {
@@ -171,7 +161,7 @@ function loadCourseProgress() {
 
 function matchesCourseExpected(result, expected) {
   const kind = result?.outcome?.kind;
-  if (expected === 'success') return Boolean(result?.ok) && (kind === 'success' || result?.exhaustive === true);
+  if (expected === 'success') return Boolean(result?.ok) && kind === 'success' && result?.exhaustive === true && result?.outcome?.exhaustive === true;
   if (expected === 'invariant-violation') return kind === 'invariant-violation';
   if (expected === 'deadlock') return kind === 'deadlock';
   return false;
@@ -3734,21 +3724,7 @@ function CourseModal({ running, progress, onLoad, onRun, onResetProgress, onOpen
                 <div className="course-concepts">
                   {item.concepts.map((c) => <span key={c}>{c}</span>)}
                 </div>
-                {item.meta && (
-                  <details className="course-meta">
-                    <summary>出所・ライセンス・制約</summary>
-                    <dl>
-                      <dt>ライセンス</dt>
-                      <dd>{item.meta.license}</dd>
-                      <dt>出所</dt>
-                      <dd>{provenanceLabel(item.meta.provenance)}{item.meta.provenanceNote ? ` — ${item.meta.provenanceNote}` : ''}</dd>
-                      <dt>参考</dt>
-                      <dd>{(item.meta.references || []).join(' / ')}</dd>
-                      <dt>制約</dt>
-                      <dd>{item.meta.limitations}</dd>
-                    </dl>
-                  </details>
-                )}
+                {item.meta && <CourseMetaDetails meta={item.meta} />}
                 <div className="course-actions">
                   <span className={`course-state ${completed ? 'done' : ''}`}>{completed ? '✓ 完了' : '未完了'}</span>
                   <button className="tool" onClick={() => onLoad(item.key)} disabled={running}>読み込む</button>
