@@ -26,6 +26,7 @@
 | `spec`, `cfg` | 同ディレクトリ内の `.tla` / `.cfg` ファイル名 |
 | `license`, `provenance`, `provenanceNote` | ライセンスと出所 |
 | `references`, `limitations` | 参考文献とモデルの制約・抽象化 |
+| `author`, `sourceUrl`, `sourceRevision`, `modifications`, `attribution` | `third-party` / `adapted` のとき必須の出所・帰属情報 |
 
 ## 生成と検証
 
@@ -35,4 +36,4 @@
 npm run examples:build
 ```
 
-`scripts/build-examples.mjs` が manifest とファイルを検証し、`web/src/learning/examples.generated.js` を生成します。外部ファイルが唯一の情報源です。ライセンス・出所のルールは `docs/course.md` と `THIRD_PARTY_NOTICES.md` を参照してください。
+`scripts/build-examples.mjs` が manifest とファイルを検証し、`web/src/learning/examples.generated.js` を生成します。外部ファイルが唯一の情報源です。`npm run examples:check` は生成ファイルが最新かを書き換えずに検査します。ライセンス・出所のルールは `docs/course.md` と `THIRD_PARTY_NOTICES.md` を参照してください。

@@ -228,7 +228,21 @@ export default function ReplCourseModal({ options, onClose }) {
       if (pendingRef.current === pending) {
         pendingRef.current = null;
         setRunningLesson(false);
-        setError('REPL の評価がタイムアウトしました。式を確認して再試行してください。');
+        setError('REPL の評価がタイムアウトしました。セッションを終了しました。モーダルを開き直してください。');
+        // Terminate the session so a late response from the timed-out
+        // expression cannot be attributed to a later attempt.
+        const id = sessionRef.current;
+        sessionRef.current = null;
+        setSessionId(null);
+        setAlive(false);
+        if (id) {
+          fetch('/api/repl/close', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId: id }),
+            keepalive: true,
+          }).catch(() => {});
+        }
       }
     }, 15000);
     pendingRef.current = pending;

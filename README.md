@@ -296,7 +296,7 @@ npm run test:package   # kill ring のユニットテスト
 
 ## バージョン表示
 
-- ヘッダーのタイトル横に `v0.9.0` を常時表示
+- ヘッダーのタイトル横に `v0.9.1` を常時表示
 - 左上のロゴにホバー（またはフォーカス）すると、TLA+ Pad / TLA+ Tools / TLC build / コンテナエンジン・イメージをポップアップ表示
 - **About** ボタンで、TLA+ Tools のビルド日時・git revision・JAR SHA-256、コンテナエンジン / イメージ ID、サンドボックス分離設定、SBOM、Node.js バージョンなどを表示
 

@@ -1,24 +1,24 @@
-# 反例を読む (English)
+# Reading a Counterexample
 
-不変条件違反の最短トレースを開き、どの状態で壊れたかを見ます。
+Open the shortest trace that violates an invariant and inspect the state where it breaks.
 
 - Chapter: 02
-- Level: 入門
+- Level: Beginner
 - Expected outcome: `invariant-violation`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-Counter と同じモデルに違反設定を組み合わせた教育用例題。第三者コードとの網羅的な類似性監査は未実施です。
+Educational example combining the Counter model with a deliberately violating configuration. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-不変条件 total <= Max を意図的に破る設定です。モデルの構造自体は Counter と同じです。
+The config intentionally violates the invariant total <= Max. The model structure is the same as Counter.
 
 ## References
 
-- Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎
+- Leslie Lamport, Specifying Systems (2002) — Fundamentals of state machines and invariants
 
 ## Files
 

@@ -78,7 +78,7 @@ TLC がデッドロックを報告します。`Ordered = TRUE` では各哲学�
 ### 状態機械と有界バッファ（08〜10）
 
 - **08 SimpleCounter** — `x = 0` から `Inc`（`x < 3` で `x' = x + 1`）と `Dec`（`x > 0` で `x' = x - 1`）を切り替える有限状態機械です。`TypeOK == x \in 0..3` を検査します。
-- **09 TrafficLight** — 東西 `ns` / 南北 `ew` が `green → yellow → red` の順に切り替わるモデルです。`ns = "red" \/ ew = "red"`（少なくとも片方が赤）を不変条件として確認します。
+- **09 TrafficLight** — 南北 `ns` / 東西 `ew` を `phase = 0..5` で固定順に切り替える6状態のモデルです（`ns green → yellow → red/red → ew green → yellow → red/red`）。`ns = "red" \/ ew = "red"`（少なくとも片方が赤）を不変条件として確認します。
 - **10 ProducerConsumer** — サイズ `BufferSize = 2` のバッファに `Produce` / `Consume` で要素を出し入れします。`0 <= count <= BufferSize` と `Len(buffer) = count` を確認します。
 
 ### C / PlusCal / TLA+ 対比
@@ -94,7 +94,7 @@ MIT）、出所分類、参考にした古典的問題・アルゴリズム、�
 確認できます。メタデータは `web/src/samples.js` の `EXAMPLE_METADATA` にあり、
 `SAMPLES` と `COURSE` の両方に紐づいています。
 
-現在の7例題は TLA+ Pad の教育用にリポジトリ内で作成されたモデルですが、
+現在の10例題は TLA+ Pad の教育用にリポジトリ内で作成されたモデルですが、
 第三者コードとの網羅的な類似性監査は未実施のため、`provenance` は
 `unverified` として記録しています。外部コードの流用が確認された場合は
 実際のライセンス・出所に更新します。

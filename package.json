@@ -1,6 +1,6 @@
 {
   "name": "tlaplus-pad",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,7 +20,7 @@
     "test:package": "npm test --workspace @tlaplus-pad/emacs-codemirror",
     "test:server": "node --test server/test/*.test.js",
     "test:web": "node --test web/test/*.test.js",
-    "test:unit": "npm run examples:build && npm run test:server && npm run test:web && npm run test:package",
+    "test:unit": "npm run examples:check && npm run test:server && npm run test:web && npm run test:package",
     "bench:8m": "node scripts/bench-large8m.mjs",
     "docker:build": "docker build -t tlaplus-pad-jre:17 docker",
     "docker:status": "docker image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
@@ -40,7 +40,8 @@
     "podman:build:app": "podman-compose build pad",
     "podman:status": "podman image inspect tlaplus-pad-jre:17 --format '{{.Id}}'",
     "apalache:pull": "bash scripts/apalache-pull.sh",
-    "examples:build": "node scripts/build-examples.mjs"
+    "examples:build": "node scripts/build-examples.mjs",
+    "examples:check": "node scripts/build-examples.mjs --check"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.19.0",

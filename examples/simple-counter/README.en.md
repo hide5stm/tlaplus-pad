@@ -1,24 +1,24 @@
-# 状態機械カウンタ (English)
+# State-Machine Counter
 
-Inc / Dec の状態遷移と、値が 0..3 に収まる不変条件 TypeOK を確認します。
+Check the Inc / Dec state transitions and the invariant TypeOK keeping the value within 0..3.
 
 - Chapter: 08
-- Level: 入門
+- Level: Beginner
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-TLA+ Pad の状態機械教材としてリポジトリ内で新規作成したモデル。第三者コードとの網羅的な類似性監査は未実施です。
+Model newly created in this repository as a TLA+ Pad state-machine lesson. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-値域を 0..3 に固定した教育用の有限状態機械です。公平性や活性（liveness）は扱いません。
+An educational finite state machine with values fixed to 0..3. Fairness and liveness are not covered.
 
 ## References
 
-- Leslie Lamport, Specifying Systems (2002) — 状態機械と不変条件の基礎
+- Leslie Lamport, Specifying Systems (2002) — Fundamentals of state machines and invariants
 
 ## Files
 

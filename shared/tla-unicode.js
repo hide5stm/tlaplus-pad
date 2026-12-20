@@ -59,14 +59,40 @@ function isAlpha(ch) {
   return Boolean(ch && /[A-Za-z]/.test(ch));
 }
 
+function isIdentifierChar(ch) {
+  return Boolean(ch && /[A-Za-z0-9_]/.test(ch));
+}
+
 function isModuleDelimiterLine(text, pos) {
   const lineStart = text.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
   let lineEnd = text.indexOf('\n', pos);
   if (lineEnd < 0) lineEnd = text.length;
   const line = text.slice(lineStart, lineEnd);
-  // Module terminator lines can carry a trailing \* comment; protect them
-  // from `==` -> `≜` conversion in display, command and auto-input paths.
-  return /^\s*={4,}\s*(?:\\\*.*)?$/.test(line);
+  const head = /^\s*={4,}/.exec(line);
+  if (!head) return false;
+  // Module terminator lines may carry trailing whitespace, \* line comments
+  // and/or (* block comments *). Protect them from `==` -> `≜` conversion in
+  // display, command and auto-input paths.
+  const rest = line.slice(head[0].length);
+  let i = 0;
+  while (i < rest.length) {
+    const ch = rest[i];
+    const next = rest[i + 1];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === '\\' && next === '*') return true;
+    if (ch === '(' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < rest.length && depth > 0) {
+        if (rest[i] === '(' && rest[i + 1] === '*') { depth++; i += 2; }
+        else if (rest[i] === '*' && rest[i + 1] === ')') { depth--; i += 2; }
+        else i++;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 export function asciiAliasBoundary(text, start, end) {
@@ -156,7 +182,15 @@ export function findOperatorChanges(
         continue;
       }
     } else if (UNICODE_TO_ASCII.has(ch)) {
-      const ascii = UNICODE_TO_ASCII.get(ch);
+      let ascii = UNICODE_TO_ASCII.get(ch);
+      if (/^\\[A-Za-z]/.test(ascii)) {
+        // Keep reverse-converted backslash-word operators from merging with
+        // adjacent identifiers: ∀A -> \A A, x∈S -> x \in S.
+        const prev = text[i - 1];
+        const nextChar = text[i + 1];
+        if (isIdentifierChar(prev)) ascii = ` ${ascii}`;
+        if (isIdentifierChar(nextChar)) ascii = `${ascii} `;
+      }
       if (inRange(i, i + 1)) {
         changes.push({ from: i, to: i + 1, insert: ascii, source: ch });
       }

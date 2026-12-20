@@ -1,20 +1,20 @@
-# ビザンチン将軍：背叛司令官 (English)
+# Byzantine Generals: Traitorous Commander
 
-司令官が将軍ごとに異なる命令を送ると合意が壊れることを見ます。
+See how agreement breaks when the commander sends different orders to different generals.
 
 - Chapter: 06
-- Level: 中級
+- Level: Intermediate
 - Expected outcome: `invariant-violation`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-ビザンチン将軍問題の合意違反を学ぶ 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。
+One-round educational model for learning agreement failure in the Byzantine Generals Problem. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-1 ラウンドの口頭メッセージ抽象モデルです。中継・多数決からなる OM(m) アルゴリズム全体は含みません。
+A one-round oral-message abstraction. It does not include the full OM(m) relay/majority algorithm.
 
 ## References
 

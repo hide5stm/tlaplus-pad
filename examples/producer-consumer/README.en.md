@@ -1,20 +1,20 @@
-# 生産者と消費者 (English)
+# Producer and Consumer
 
-上限付きバッファで、個数が 0..BufferSize に収まり列の長さと一致することを確認します。
+Check that a bounded buffer keeps count within 0..BufferSize and equal to the sequence length.
 
 - Chapter: 10
-- Level: 初級
+- Level: Introductory
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-TLA+ Pad の並行処理教材としてリポジトリ内で新規作成した有界バッファモデル。第三者コードとの網羅的な類似性監査は未実施です。
+Bounded-buffer model newly created in this repository as a TLA+ Pad concurrency lesson. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-バッファサイズ2・メッセージ値固定の教育用モデルです。ロックや待ち合わせ機構、公平性は抽象化しています。
+An educational model with buffer size 2 and fixed message values. Locks, waiting mechanisms and fairness are abstracted away.
 
 ## References
 

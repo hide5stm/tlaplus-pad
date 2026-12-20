@@ -2172,3 +2172,16 @@ button.tool.on { color: var(--text); border-color: var(--accent); background: #1
   .comparison-guide-list { flex-direction: row; flex-wrap: wrap; }
   .comparison-grid { grid-template-columns: 1fr; }
 }
+
+.comparison-caveats {
+  border: 1px solid #5a4a1e;
+  border-radius: 6px;
+  background: #1b180d;
+  padding: 6px 9px;
+  color: #ffd479;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.comparison-caveats strong { display: inline-block; margin-bottom: 2px; }
+.comparison-caveats ul { margin: 0; padding-left: 18px; }
+.comparison-caveats li { margin: 1px 0; }

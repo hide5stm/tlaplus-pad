@@ -217,7 +217,7 @@ export const EXAMPLE_DATA = [
     "sampleName": "TrafficLight（信号機の安全）",
     "specName": "TrafficLight.tla",
     "cfgName": "TrafficLight.cfg",
-    "spec": "---- MODULE TrafficLight ----\nEXTENDS Integers\n\nVARIABLE ns, ew\n\nColors == {\"red\", \"yellow\", \"green\"}\n\nInit == ns = \"green\" /\\ ew = \"red\"\n\nNext ==\n  \\/ /\\ ns = \"green\"  /\\ ew = \"red\"\n     /\\ ns' = \"yellow\" /\\ ew' = \"red\"\n  \\/ /\\ ns = \"yellow\" /\\ ew = \"red\"\n     /\\ ns' = \"red\"    /\\ ew' = \"red\"\n  \\/ /\\ ns = \"red\"    /\\ ew = \"red\"\n     /\\ ns' = \"red\"    /\\ ew' = \"green\"\n  \\/ /\\ ns = \"red\"    /\\ ew = \"green\"\n     /\\ ns' = \"red\"    /\\ ew' = \"yellow\"\n  \\/ /\\ ns = \"red\"    /\\ ew = \"yellow\"\n     /\\ ns' = \"red\"    /\\ ew' = \"red\"\n  \\/ /\\ ns = \"red\"    /\\ ew = \"red\"\n     /\\ ns' = \"green\"  /\\ ew' = \"red\"\n\nSpec == Init /\\ [][Next]_<<ns, ew>>\n\nInvariant ==\n  /\\ ns \\in Colors\n  /\\ ew \\in Colors\n  /\\ (ns = \"red\" \\/ ew = \"red\")\n\n====\n",
+    "spec": "---- MODULE TrafficLight ----\nEXTENDS Integers\n\nVARIABLE ns, ew, phase\n\nColors == {\"red\", \"yellow\", \"green\"}\n\n(* Deterministic 6-state cycle:\n   ns green -> ns yellow -> all red -> ew green -> ew yellow -> all red -> ... *)\nInit == ns = \"green\" /\\ ew = \"red\" /\\ phase = 0\n\nNext ==\n  \\/ /\\ phase = 0\n     /\\ ns' = \"yellow\" /\\ ew' = \"red\"    /\\ phase' = 1\n  \\/ /\\ phase = 1\n     /\\ ns' = \"red\"    /\\ ew' = \"red\"    /\\ phase' = 2\n  \\/ /\\ phase = 2\n     /\\ ns' = \"red\"    /\\ ew' = \"green\"  /\\ phase' = 3\n  \\/ /\\ phase = 3\n     /\\ ns' = \"red\"    /\\ ew' = \"yellow\" /\\ phase' = 4\n  \\/ /\\ phase = 4\n     /\\ ns' = \"red\"    /\\ ew' = \"red\"    /\\ phase' = 5\n  \\/ /\\ phase = 5\n     /\\ ns' = \"green\"  /\\ ew' = \"red\"    /\\ phase' = 0\n\nSpec == Init /\\ [][Next]_<<ns, ew, phase>>\n\nInvariant ==\n  /\\ ns \\in Colors\n  /\\ ew \\in Colors\n  /\\ phase \\in 0..5\n  /\\ (ns = \"red\" \\/ ew = \"red\")\n\n====\n",
     "cfg": "SPECIFICATION Spec\nINVARIANT Invariant\n",
     "license": "MIT",
     "provenance": "unverified",
@@ -443,6 +443,11 @@ export const REPL_COURSE_DATA = {
 export const LANGUAGE_GUIDES = {
   "title": "C / PlusCal / TLA+ 対比",
   "intro": "手続き型言語の C、抽象アルゴリズムの PlusCal、状態の関係を表す TLA+ を並べて、考え方の違いを確認します。",
+  "caveats": [
+    "C の共有変数への同期されていない競合アクセスは未定義動作になり得ます。実際の C プログラムでは mutex や atomic など適切な同期が必要です。",
+    "TLA+ の原子的アクションはモデル上で定義した抽象化の単位であり、C の各文が原子的であることを保証しません。",
+    "C の1文と TLA+ の1アクションは必ずしも1対1に対応するわけではありません。"
+  ],
   "guides": [
     {
       "id": "conditional-increment",
@@ -454,7 +459,7 @@ export const LANGUAGE_GUIDES = {
       "points": [
         {
           "language": "C",
-          "text": "= は代入。文は上から順に実行され、if の条件がガードになる。"
+          "text": "= は代入。文は上から順に実行され、if の条件がガードになる。共有変数を複数スレッドで扱う場合は mutex や atomic などの同期が必要。"
         },
         {
           "language": "PlusCal",
@@ -481,21 +486,23 @@ export const LANGUAGE_GUIDES = {
       "points": [
         {
           "language": "C",
-          "text": "2つの文は別々に実行される。途中で他のスレッドが割り込む可能性がある。"
+          "text": "2つの文は別々に実行される。途中で他のスレッドが割り込む可能性がある。C では共有変数への同期なしの競合アクセスが未定義動作になり得るため、実際には mutex や atomic などの同期が必要。"
         },
         {
           "language": "PlusCal",
-          "text": "同じラベル step: の下にある文は1つの原子的ステップとしてまとめて実行される。"
+          "text": "同じラベル step: の下にある文は、モデル上で1つの原子的ステップとしてまとめて実行される。"
         },
         {
           "language": "TLA+",
-          "text": "Both は x' と y' を同時に現在状態から定める関係。中間状態は現れない。"
+          "text": "Both は x' と y' を同時に現在状態から定める関係。TLA+ の原子的アクションはモデルの抽象化として定義した単位。"
         }
       ],
       "pitfalls": [
         "C の2文を TLA+ の1つのアクションにすると、途中状態が見えなくなる。",
         "PlusCal で文を別々のラベルに分ければ、TLC は途中状態を探索できる。",
-        "TLA+ のプライム記号 ' は次の状態の値を表す。"
+        "TLA+ のプライム記号 ' は次の状態の値を表す。",
+        "C の1文と TLA+ の1アクションが常に対応するわけではない。",
+        "TLA+ の原子的アクションはモデル化のために決めた単位であり、C の文の原子性を保証しない。"
       ]
     },
     {

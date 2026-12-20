@@ -1,24 +1,24 @@
-# 状態と不変条件 (English)
+# States and Invariants
 
-TLC が状態を列挙し、不変条件を検査する流れを確認します。
+See how TLC enumerates states and checks an invariant.
 
 - Chapter: 01
-- Level: 入門
+- Level: Beginner
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-TLA+ Pad の教育用にリポジトリ内で作成されたカウンタモデル。第三者コードとの網羅的な類似性監査は未実施です。
+Counter model created in this repository for TLA+ Pad education. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-2 プロセスの単純化モデルです。Procs と Max は設定で制限します。
+A simplified model limited to 2 processes. Procs and Max are bounded in the config.
 
 ## References
 
-- Leslie Lamport, Specifying Systems (2002) — 状態機械・不変条件の基礎
+- Leslie Lamport, Specifying Systems (2002) — Fundamentals of state machines and invariants
 
 ## Files
 

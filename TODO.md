@@ -210,6 +210,21 @@
 - [x] 単体テスト（Server 35 / Web 35 / Emacs 5）と E2E 157 項目
 - [x] バージョン 0.9.0 / タグ / Release
 
+## v0.9.1（対応済み）
+
+- [x] Unicode逆変換で `∀A` → `\A A`、`x∈S` → `x \in S` となるよう演算子境界を修正
+- [x] `==== (* EOF *)` などブロックコメント付きモジュール終端行を保護
+- [x] REPLタイムアウト時にセッションを終了し、遅延出力による後続実行の誤判定を防止
+- [x] 集合内タプルの比較修正（`<< >>` の深さ計算）とテスト追加
+- [x] 第三者/改変例題の author / sourceUrl / sourceRevision / modifications / attribution を必須化
+- [x] 生成スクリプトの型・schemaVersion・参照ファイル・モジュール名一致検証を強化
+- [x] `npm run examples:check` とCIチェックを追加
+- [x] TrafficLight を `phase` による決定的6状態固定サイクルへ修正
+- [x] C対比ガイドにデータ競合・同期・原子的アクションの注意を追加
+- [x] 全例題の README.en.md を英語化、docs/course.md の10例題・ns/ew方向を修正
+- [x] 単体テスト（Server 35 / Web 37 / Emacs 5）と E2E 157 項目
+- [x] バージョン 0.9.1 / タグ / Release
+
 ## Backlog（GitHub Issues）
 
 現在、未対応の Issue はありません。

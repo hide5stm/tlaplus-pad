@@ -1,20 +1,20 @@
-# 食事する哲学者：解決 (English)
+# Dining Philosophers: Solution
 
-フォークを番号順に取ることでデッドロックを防げることを確認します。
+Confirm that acquiring forks in numeric order prevents deadlock.
 
 - Chapter: 05
-- Level: 中級
+- Level: Intermediate
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-食事する哲学者の資源順序による解決策を学習用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。
+Resource-ordering solution to Dining Philosophers modeled in this repository for learning. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-4 人・4 本のフォークに限定した教育モデルです。飢餓（starvation）や公平性の詳細な検証は対象外です。
+An educational model restricted to 4 philosophers and 4 forks. Detailed starvation and fairness verification are out of scope.
 
 ## References
 

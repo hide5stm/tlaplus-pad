@@ -1,20 +1,20 @@
-# 相互排他 (English)
+# Mutual Exclusion (Peterson)
 
-2 プロセスの相互排他を検査し、安全性の証明を体験します。
+Check mutual exclusion for 2 processes and experience a safety proof with TLC.
 
 - Chapter: 03
-- Level: 初級
+- Level: Introductory
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-Peterson のアルゴリズムを PlusCal 教育用にリポジトリ内でモデル化。第三者コードとの網羅的な類似性監査は未実施です。
+Peterson's algorithm modeled in this repository for PlusCal education. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-2 プロセス（Procs = {0, 1}）に限定しています。実装上のメモリモデルや弱いメモリ順序は扱いません。
+Restricted to 2 processes (Procs = {0, 1}). Implementation memory models and weak memory ordering are not covered.
 
 ## References
 

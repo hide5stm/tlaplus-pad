@@ -26,6 +26,15 @@ export default function LanguageComparisonModal({ onClose }) {
           <button className="about-close" onClick={onClose} title="閉じる (Esc)">×</button>
         </div>
 
+        {Array.isArray(LANGUAGE_GUIDES.caveats) && LANGUAGE_GUIDES.caveats.length > 0 && (
+          <div className="comparison-caveats" role="note">
+            <strong>注意：</strong>
+            <ul>
+              {LANGUAGE_GUIDES.caveats.map((item, i) => <li key={i}>{item}</li>)}
+            </ul>
+          </div>
+        )}
+
         <div className="comparison-layout">
           <nav className="comparison-guide-list" aria-label="対比ガイドの一覧">
             {guides.map((item) => (

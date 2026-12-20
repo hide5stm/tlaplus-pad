@@ -15,6 +15,10 @@ import {
 import { REPL_LESSONS } from '../src/learning/repl-lessons.js';
 import { COURSE, SAMPLES, EXAMPLE_METADATA, validateExampleMetadata } from '../src/samples.js';
 import { LANGUAGE_GUIDES } from '../src/learning/examples.generated.js';
+import {
+  validateRootManifest, validateExampleManifest, validateSpecModuleName,
+  validateReplCourseData, validateGuideData,
+} from '../../scripts/build-examples.mjs';
 
 test('symbol dictionary is unique and complete', () => {
   const ids = SYMBOL_DICTIONARY.map((entry) => entry.id);
@@ -134,6 +138,18 @@ test('ASCII <-> Unicode conversion handles longest matches and aliases', () => {
   assert.equal(UNICODE_TO_ASCII.get('≤'), '<=');
 });
 
+test('Unicode reverse conversion keeps operator boundaries and block-comment delimiters', () => {
+  assert.equal(convertUnicodeToAscii('∀A ∈ {1} : A = 1'), '\\A A \\in {1} : A = 1');
+  assert.equal(convertUnicodeToAscii('x∈S'), 'x \\in S');
+  assert.equal(convertUnicodeToAscii('A⊆B'), 'A \\subseteq B');
+  assert.equal(convertUnicodeToAscii('P≡Q'), 'P \\equiv Q');
+  assert.equal(convertAsciiToUnicode('\\A A \\in S : A = 1'), '∀ A ∈ S : A = 1');
+  assert.equal(convertAsciiToUnicode('==== (* EOF *)'), '==== (* EOF *)');
+  assert.equal(convertAsciiToUnicode('  ==== (* EOF *) \\* end'), '  ==== (* EOF *) \\* end');
+  assert.equal(asciiOperatorEndingAt('==== (* EOF *)', 4), null);
+  assert.equal(asciiOperatorEndingAt('  ==== (* EOF *)', 6), null);
+});
+
 test('conversion leaves comments, strings and module delimiters untouched', () => {
   const src = [
     '---- MODULE U ----',
@@ -196,6 +212,10 @@ test('REPL comparison ignores simple set order but keeps tuple order', () => {
   assert.equal(canonicalizeReplValue('{{2}, {1}}'), '{{1}, {2}}');
   assert.equal(matchesReplExpected('<<4, 2, 6>>', '<<2, 4, 6>>'), false);
   assert.equal(matchesReplExpected('<<2, 4, 6>>\n(tla+) ', '<<2, 4, 6>>'), true);
+  assert.equal(matchesReplExpected('{<<3, 4>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), true);
+  assert.equal(matchesReplExpected('{<<4, 3>>, <<1, 2>>}', '{<<1, 2>>, <<3, 4>>}'), false);
+  assert.equal(canonicalizeReplValue('{{<<2, 1>>}, {<<1, 2>>}}'), '{{<<1, 2>>}, {<<2, 1>>}}');
+  assert.equal(canonicalizeReplValue('{"a, b", "c"}'), '{"a, b", "c"}');
 });
 
 test('Level 0 REPL exercises are complete and well-formed', () => {
@@ -243,10 +263,23 @@ test('every example has valid provenance, license, references and limitations me
     provenanceNote: 'Raft specification by Diego Ongaro, used under CC BY 4.0',
     references: ['Diego Ongaro, raft.tla, https://github.com/ongardie/raft.tla'],
     limitations: 'Reduced 3-server model; not a full Raft implementation.',
+    author: 'Diego Ongaro',
+    sourceUrl: 'https://github.com/ongardie/raft.tla',
+    sourceRevision: 'commit 6a8f7d1',
+    modifications: 'Reduced to 3 servers and 2 terms',
+    attribution: 'Raft specification by Diego Ongaro, CC BY 4.0',
   };
   assert.deepEqual(validateExampleMetadata(thirdParty), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'unknown' }), []);
   assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: '' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, license: 'not a license!' }), []);
+  for (const key of ['author', 'sourceUrl', 'sourceRevision', 'modifications', 'attribution']) {
+    const broken = { ...thirdParty };
+    delete broken[key];
+    assert.notDeepEqual(validateExampleMetadata(broken), [], `missing ${key} must fail`);
+  }
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, sourceUrl: 'ftp://bad.example/x' }), []);
+  assert.notDeepEqual(validateExampleMetadata({ ...thirdParty, provenance: 'adapted', author: '' }), []);
 });
 
 test('external state-machine examples are included in the generated course', () => {
@@ -267,6 +300,7 @@ test('external state-machine examples are included in the generated course', () 
   }
   assert.match(SAMPLES['simple-counter'].spec, /SimpleCounter/);
   assert.match(SAMPLES['traffic-light'].spec, /TrafficLight/);
+  assert.match(SAMPLES['traffic-light'].spec, /VARIABLE ns, ew, phase/);
   assert.match(SAMPLES['producer-consumer'].spec, /ProducerConsumer/);
   assert.match(SAMPLES['producer-consumer'].cfg, /BufferSize = 2/);
 });
@@ -283,4 +317,66 @@ test('external language comparison guides contain C / PlusCal / TLA+ content', (
   }
   const ids = LANGUAGE_GUIDES.guides.map((g) => g.id);
   assert.deepEqual(ids, ['conditional-increment', 'atomic-two-steps', 'guard-bounded-counter']);
+});
+
+test('example generator validators reject malformed data', () => {
+  const root = {
+    schemaVersion: 1,
+    examples: ['counter'],
+    replCourse: 'repl/lessons.json',
+    languageGuides: 'guides/language-comparison.json',
+  };
+  assert.doesNotThrow(() => validateRootManifest(root));
+  assert.throws(() => validateRootManifest({ ...root, schemaVersion: 2 }), /schemaVersion/);
+  assert.throws(() => validateRootManifest({ ...root, examples: ['counter', 'counter'] }), /duplicate/);
+  assert.throws(() => validateRootManifest({ ...root, examples: ['../escape'] }), /invalid id/);
+
+  const manifest = {
+    id: 'demo', chapter: '01', title: 'T', level: '入門', goal: 'G', expected: 'success',
+    concepts: ['a'], sampleName: 'S', spec: 'Demo.tla', cfg: 'Demo.cfg',
+    license: 'MIT', provenance: 'unverified', provenanceNote: 'n', references: ['r'], limitations: 'l',
+  };
+  assert.doesNotThrow(() => validateExampleManifest(manifest, 'demo'));
+  assert.throws(() => validateExampleManifest({ ...manifest, concepts: [null] }, 'demo'), /concepts/);
+  assert.throws(() => validateExampleManifest({ ...manifest, expected: 'other' }, 'demo'), /expected/);
+  assert.throws(() => validateExampleManifest({ ...manifest, id: 'other' }, 'demo'), /must match/);
+  assert.doesNotThrow(() => validateSpecModuleName('---- MODULE Demo ----\n====\n', 'Demo.tla'));
+  assert.throws(() => validateSpecModuleName('---- MODULE Wrong ----\n====\n', 'Demo.tla'), /does not match/);
+
+  const repl = {
+    mode: 'experience',
+    lessons: [{
+      id: '00-01', title: 'T', expression: 'TRUE', expected: 'TRUE',
+      prompt: 'P', hint: 'H', concepts: ['c'], symbols: ['or'],
+    }],
+  };
+  assert.doesNotThrow(() => validateReplCourseData(repl));
+  assert.throws(() => validateReplCourseData({ ...repl, mode: '' }), /mode/);
+  assert.throws(() => validateReplCourseData({
+    ...repl,
+    lessons: [{ ...repl.lessons[0], symbols: [null] }],
+  }), /symbols/);
+
+  const guides = {
+    title: 'Title',
+    intro: 'Intro',
+    guides: [{
+      id: 'demo', title: 'D', scenario: 'S', c: 'c', pluscal: 'p', tla: 't',
+      points: [{ language: 'C', text: 'point' }],
+      pitfalls: ['pitfall'],
+    }],
+  };
+  assert.doesNotThrow(() => validateGuideData(guides));
+  assert.throws(() => validateGuideData({
+    ...guides,
+    guides: [{ ...guides.guides[0], points: [null] }],
+  }), /points/);
+  assert.throws(() => validateGuideData({
+    ...guides,
+    guides: [{ ...guides.guides[0], pitfalls: [{}] }],
+  }), /pitfalls/);
+  assert.throws(() => validateGuideData({
+    ...guides,
+    guides: [{ ...guides.guides[0], id: 'BAD ID' }],
+  }), /invalid guide id/);
 });

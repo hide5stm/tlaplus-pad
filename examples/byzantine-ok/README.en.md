@@ -1,20 +1,20 @@
-# ビザンチン将軍：忠実司令官 (English)
+# Byzantine Generals: Loyal Commander
 
-忠実な司令官なら全員が同じ命令に合意することを確認します。
+Confirm that all generals agree on the same order when the commander is loyal.
 
 - Chapter: 07
-- Level: 中級
+- Level: Intermediate
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-忠実な司令官のケースを確認する 1 ラウンド教育用モデル。第三者コードとの網羅的な類似性監査は未実施です。
+One-round educational model verifying the loyal-commander case. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-1 ラウンドの口頭メッセージ抽象モデルであり、署名付きメッセージや完全な合意アルゴリズムは扱いません。
+A one-round oral-message abstraction; signed messages and a complete agreement algorithm are not covered.
 
 ## References
 

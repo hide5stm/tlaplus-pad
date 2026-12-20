@@ -52,8 +52,13 @@ function splitTopLevelComma(text) {
       continue;
     }
     if (ch === '"') { quote = true; continue; }
-    if ((ch === '<' && text[i + 1] === '<') || (ch === '>' && text[i + 1] === '>')) {
+    if (ch === '<' && text[i + 1] === '<') {
       depth++;
+      i++;
+      continue;
+    }
+    if (ch === '>' && text[i + 1] === '>') {
+      depth = Math.max(0, depth - 1);
       i++;
       continue;
     }

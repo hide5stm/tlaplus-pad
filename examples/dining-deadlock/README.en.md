@@ -1,20 +1,20 @@
-# 食事する哲学者：デッドロック (English)
+# Dining Philosophers: Deadlock
 
-全員が左のフォークを取ったまま待つデッドロックを検出します。
+Detect a deadlock where every philosopher holds the left fork and waits for the right.
 
 - Chapter: 04
-- Level: 初級
+- Level: Introductory
 - Expected outcome: `deadlock`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-食事する哲学者の問題をデッドロック学習用にリポジトリ内で TLA+ モデル化。第三者コードとの網羅的な類似性監査は未実施です。
+Dining Philosophers problem modeled in TLA+ in this repository for learning deadlocks. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-4 人の哲学者と 4 本のフォークを前提にした小さな教育モデルです。取得順序を固定しない場合のデッドロックを示します。
+A small educational model with 4 philosophers and 4 forks. It demonstrates deadlock when fork acquisition order is not fixed.
 
 ## References
 

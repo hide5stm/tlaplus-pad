@@ -1,24 +1,24 @@
-# 信号機の安全性 (English)
+# Traffic-Light Safety
 
-2方向の信号機が同時に青・黄にならない安全性を、状態遷移と不変条件で確認します。
+Check with state transitions and an invariant that two directions are never green or yellow at the same time.
 
 - Chapter: 09
-- Level: 初級
+- Level: Introductory
 - Expected outcome: `success`
-- License: MIT
+- License: `MIT`
 - Provenance: `unverified`
 
 ## Provenance
 
-TLA+ Pad の状態機械教材としてリポジトリ内で新規作成した信号機モデル。第三者コードとの網羅的な類似性監査は未実施です。
+Traffic-light model newly created in this repository as a TLA+ Pad state-machine lesson. No exhaustive similarity audit against third-party code has been performed.
 
-## Model limitations / abstractions
+## Model limitations and abstractions
 
-2方向・固定サイクルの教育用信号機です。歩行者信号、時間制約、故障時のフェイルセーフは扱いません。
+An educational two-direction traffic light with a fixed 6-state cycle. Pedestrian signals, timing constraints and fail-safe fault handling are not covered.
 
 ## References
 
-- Leslie Lamport, Specifying Systems (2002) — 状態遷移と安全性の基礎
+- Leslie Lamport, Specifying Systems (2002) — Fundamentals of state transitions and safety
 
 ## Files
 

@@ -48,6 +48,9 @@ in `examples/` manifests (and generated into `web/src/learning/examples.generate
 - Future third-party examples must keep their own license and attribution and
   must not be described as MIT-licensed project examples. For example, some
   Raft TLA+ specifications are published under CC BY 4.0.
+- `third-party` / `adapted` manifests require `author`, `sourceUrl`,
+  `sourceRevision`, `modifications` and `attribution` metadata (validated by the
+  example generator).
 - See `docs/course.md` for the checklist used when adding examples.
 
 ## netcat-openbsd (in the TLC sandbox image)
